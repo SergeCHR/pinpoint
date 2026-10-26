@@ -1,0 +1,15 @@
+{
+  "name": "@pinpoint/daemon",
+  "private": true,
+  "type": "module",
+  "bin": { "pinpoint": "./src/cli.ts" },
+  "scripts": { "typecheck": "tsc -p .", "start": "bun src/cli.ts daemon" },
+  "dependencies": {
+    "@jridgewell/trace-mapping": "^0.3.31",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "@pinpoint/shared": "workspace:*",
+    "valibot": "^1.5.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": { "@types/bun": "^1.4.4", "typescript": "^5.9.3" }
+}

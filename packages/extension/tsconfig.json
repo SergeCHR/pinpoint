@@ -1,0 +1,5 @@
+{
+  "extends": "./.wxt/tsconfig.json",
+  "compilerOptions": { "strict": true, "noUncheckedIndexedAccess": true, "verbatimModuleSyntax": true },
+  "exclude": ["**/*.test.ts", ".output", ".output-e2e", "node_modules"]
+}

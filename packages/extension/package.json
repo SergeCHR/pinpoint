@@ -1,0 +1,15 @@
+{
+  "name": "@pinpoint/extension",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "wxt",
+    "build": "wxt build",
+    "zip": "wxt zip",
+    "typecheck": "wxt prepare && tsc -p . && tsc -p tsconfig.test.json",
+    "postinstall": "wxt prepare"
+  },
+  "dependencies": { "@pinpoint/shared": "workspace:*", "valibot": "^1.5.0" },
+  "devDependencies": { "@types/bun": "^1.4.4", "wxt": "^0.21.5", "typescript": "^5.9.3" }
+}

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>pinpoint options</title>
+    <style>
+      :root { color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+      body { max-width: 560px; margin: 32px auto; padding: 0 16px; }
+      h1 { font-size: 18px; }
+      ul { padding: 0; list-style: none; }
+      li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
+      code { font-size: 13px; }
+      .muted { opacity: .65; }
+    </style>
+  </head>
+  <body>
+    <h1>pinpoint</h1>
+    <p class="muted">Sites where pinpoint never runs. Add one from the toolbar icon's right-click menu (“Disable on this site”).</p>
+    <ul id="list"></ul>
+    <p class="muted">Keyboard shortcut: none by default. Set one at <code>chrome://extensions/shortcuts</code>.</p>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

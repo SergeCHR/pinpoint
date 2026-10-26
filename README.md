@@ -1,0 +1,98 @@
+# pinpoint
+
+Point at the UI that feels off and hand it to your coding agent, instead of describing it and hoping.
+
+Click an element, or drag over a region, and type a note. pinpoint captures:
+
+- a screenshot with the element outlined and numbered
+- the DOM, the computed styles that matter, and the box model
+- the parent and siblings, with their sizes and positions
+- the **React component and `file:line` where the JSX was written**, resolved through the dev server's source maps
+
+Collect several snips into a batch and press **Send**. You can paste the result into any agent, or the agent can fetch it over MCP.
+
+## Setup
+
+Requires Bun ≥ 1.4 and a Chromium-based browser.
+
+```sh
+bun install
+bun run build:ext                                  # → packages/extension/.output/chrome-mv3
+bun run daemon                                     # keep running (or install as a service, below)
+bun packages/daemon/src/cli.ts mcp-config          # prints the line for Claude Code / Codex / Cursor
+```
+
+Load the extension: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `packages/extension/.output/chrome-mv3`.
+
+Register MCP once, for example for Claude Code:
+
+```sh
+claude mcp add --transport http pinpoint http://127.0.0.1:7317/mcp
+```
+
+Run the daemon in the background with systemd:
+
+```sh
+bun packages/daemon/src/cli.ts install-service
+systemctl --user daemon-reload && systemctl --user enable --now pinpoint
+```
+
+## Using it
+
+| | |
+|---|---|
+| **Toolbar icon** | Turn pick mode on or off for this tab. There's no shortcut by default; you can set one at `chrome://extensions/shortcuts`. |
+| **Click** | Snip the highlighted element. The page's own click handlers don't fire. |
+| **Drag** | Snip a region: every element inside it, or the element that contains it. |
+| `[` / `]` | Move the highlight to the parent or child. Or click a breadcrumb in the tray to snip that ancestor. |
+| **Hold `Space`** | Use the page normally while held, e.g. to open a modal. The tray also has a pause button. |
+| **Enter / Esc** | Save or discard the note. |
+| **Send** | Copy the batch as markdown, and mark it as the latest batch for MCP. |
+
+Hover states survive snipping: hover the menu open, then click the item.
+
+Right-click the icon for **Disable on this site** or **Disable in this tab**. On a disabled site pinpoint injects nothing and the icon is greyed out. Manage blocked sites on the extension's options page.
+
+On `localhost` and `127.0.0.1`, pick mode comes back after a reload or hot-reload. Snips whose element is gone are marked *detached*. The batch is stored in the extension and the daemon, so a reload never loses it.
+
+## MCP tools
+
+| Tool | |
+|---|---|
+| `get_latest_batch` | The last batch you sent (or the one in progress): markdown plus screenshots. |
+| `get_snip(n)` | One snip as rendered markdown, its full JSON, and its screenshot. |
+| `inspect(n, selector?)` | The element's live computed styles, box model and DOM (localhost only). |
+| `screenshot(n, selector?, region?)` | A fresh screenshot of the live page (localhost only), to check a fix. |
+
+Live tools only work on `localhost` and `127.0.0.1`. The tab must be visible, and you must have clicked the pinpoint icon on it since it loaded, because Chrome only allows screenshots after a user gesture (`activeTab`).
+
+## Layout
+
+```
+packages/shared     snip schema (valibot), daemon protocol, markdown renderer
+packages/daemon     Bun: WebSocket for the extension, MCP at /mcp, source-map resolution, storage
+packages/extension  WXT / MV3: background worker, in-page overlay (closed shadow DOM, top layer), MAIN-world fiber reader
+playground          a Vite + React page with deliberately off UI, for trying things out
+e2e/smoke.mjs       headless Chromium end-to-end test
+```
+
+Snips are stored in `~/.local/share/pinpoint/batches/<id>/` (override with `PINPOINT_DATA`) and deleted after 14 days. The daemon listens on `127.0.0.1:7317` (override with `PINPOINT_PORT`). It only accepts WebSocket connections from extension origins, and only MCP requests without a web `Origin`.
+
+## Development
+
+```sh
+bun test                          # daemon, markdown and overlay unit tests
+bun run typecheck
+bun run daemon & bun run playground &
+bun run build:ext:e2e && bun run e2e && bun run e2e:ui
+```
+
+The e2e build adds `<all_urls>` because headless Chromium has no toolbar to click, so it can't get `activeTab`. Never load that build day to day.
+
+## Not yet
+
+- Logic that relates snips to each other, such as gaps and alignment deltas between them. Page-coordinate rects are already stored for it.
+- Forcing `:hover`/`:focus` and freezing the page.
+- Stitched screenshots of elements taller than the viewport. For now these are marked `truncated`.
+- An expanded mode with the matched CSS rules and their source files.
+- Firefox, and a stdio MCP relay.
