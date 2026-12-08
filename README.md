@@ -27,6 +27,12 @@ Load the extension: open `chrome://extensions`, turn on Developer mode, choose *
 Register MCP once, for example for Claude Code:
 
 ```sh
+claude mcp add --scope user pinpoint -- bun "$PWD/packages/daemon/src/cli.ts" mcp
+```
+
+`pinpoint mcp` speaks MCP over stdio. It uses the daemon if one is running, and otherwise starts one in the background that keeps running after the agent exits (its output goes to `daemon.log` in the data folder). If you'd rather keep the daemon running yourself, register the HTTP endpoint instead:
+
+```sh
 claude mcp add --transport http pinpoint http://127.0.0.1:7317/mcp
 ```
 
@@ -100,4 +106,4 @@ The e2e build adds `<all_urls>` because headless Chromium has no toolbar to clic
 - Forcing `:hover`/`:focus` and freezing the page.
 - Stitched screenshots of elements taller than the viewport. For now these are marked `truncated`.
 - An expanded mode with the matched CSS rules and their source files.
-- Firefox, and a stdio MCP relay.
+- Firefox.

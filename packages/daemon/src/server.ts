@@ -63,7 +63,8 @@ export async function startDaemon({ port, store = new Store() }: DaemonOptions) 
         return handleMcp(req, store, bridge);
       }
       if (url.pathname === '/health') {
-        return Response.json({ ok: true, extension: bridge.connected, dataDir: store.root });
+        // `app` lets `pinpoint mcp` tell its own daemon from whatever else holds the port.
+        return Response.json({ ok: true, app: 'pinpoint', pid: process.pid, extension: bridge.connected, dataDir: store.root });
       }
       return new Response('not found', { status: 404 });
     },

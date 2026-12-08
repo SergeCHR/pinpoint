@@ -3,11 +3,13 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { DEFAULT_PORT } from '@pinpoint/shared';
+import { relay } from './relay';
 import { startDaemon } from './server';
 
 const USAGE = `pinpoint <command>
 
   daemon [--port N]   Run the daemon (WebSocket for the extension, MCP at /mcp)
+  mcp [--port N]      MCP over stdio for agents; starts the daemon if it isn't running
   install-service     Write a systemd user unit for the daemon
   mcp-config          Print how to register the MCP server with agents
 `;
@@ -25,9 +27,25 @@ const [cmd = 'daemon', ...args] = process.argv.slice(2);
 switch (cmd) {
   case 'daemon': {
     const p = port(args);
-    const d = await startDaemon({ port: p });
+    let d: Awaited<ReturnType<typeof startDaemon>>;
+    try {
+      d = await startDaemon({ port: p });
+    } catch (err) {
+      if ((err as { code?: string }).code !== 'EADDRINUSE') throw err;
+      console.error(`pinpoint: port ${p} is already in use`);
+      process.exit(1);
+    }
     console.log(`pinpoint daemon on http://127.0.0.1:${p} (MCP: /mcp) — data in ${d.store.root}`);
     break;
+  }
+  case 'mcp': {
+    try {
+      await relay(port(args));
+    } catch (err) {
+      console.error(`pinpoint: ${(err as Error).message}`);
+      process.exit(1);
+    }
+    process.exit(0);
   }
   case 'install-service': {
     const dir = join(process.env.XDG_CONFIG_HOME || join(homedir(), '.config'), 'systemd', 'user');
