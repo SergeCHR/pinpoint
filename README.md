@@ -74,6 +74,8 @@ Hover states survive snipping: hover the menu open, then click the item.
 
 Right-click the icon for **Disable on this site** or **Disable in this tab**. On a disabled site pinpoint injects nothing and the icon is greyed out. Manage blocked sites on the extension's options page.
 
+When the daemon isn't running, the tray and the options page say so and how to start it, and the strip's expand button carries a mark. Copy still works; a batch of several snips is copied without its screenshots.
+
 On `localhost` and `127.0.0.1`, pick mode comes back after a reload or hot-reload. Snips whose element is gone are marked *detached*. The batch is stored in the extension and the daemon, so a reload never loses it.
 
 ## MCP tools

@@ -1,6 +1,35 @@
 import { browser } from 'wxt/browser';
+import { INSTALL_URL } from '@pinpoint/shared';
+import { h } from '../../lib/dom';
+import type { Envelope, UiState } from '../../lib/messages';
 
 const list = document.getElementById('list')!;
+const daemonEl = document.getElementById('daemon')!;
+/** Asking the background for its state also makes it retry the connection, so this doubles as a reconnect. */
+const DAEMON_POLL_MS = 3000;
+
+let shown: boolean | undefined;
+async function renderDaemon() {
+  const res = (await browser.runtime.sendMessage({ t: 'state' }).catch(() => undefined)) as Envelope<UiState> | undefined;
+  const connected = Boolean(res?.ok && res.result.daemon);
+  if (connected === shown) return;
+  shown = connected;
+  daemonEl.replaceChildren(
+    ...(connected
+      ? [h('b', { textContent: 'Daemon connected.' }), ' Your agent can fetch what you send with ', h('code', { textContent: 'get_latest_batch' }), '.']
+      : [
+          h('b', { textContent: 'The pinpoint daemon isn’t running.' }),
+          ' Copying snips still works, but screenshots aren’t saved and your agent can’t fetch them. Run ',
+          h('code', { textContent: 'pinpoint daemon' }),
+          ', or ',
+          h('code', { textContent: 'pinpoint setup' }),
+          ' so your agent starts it. ',
+          h('a', { href: INSTALL_URL, target: '_blank', rel: 'noopener', textContent: 'Install instructions' }),
+        ]),
+  );
+}
+setInterval(() => void renderDaemon(), DAEMON_POLL_MS);
+void renderDaemon();
 
 async function render() {
   const { blocked = [] } = (await browser.storage.local.get('blocked')) as { blocked?: string[] };

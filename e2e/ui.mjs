@@ -2,6 +2,7 @@
 // Prereqs: same as smoke.mjs (`bun run daemon`, `bun run playground`, `bun run build:ext:e2e`).
 // Usage: node e2e/ui.mjs [chromium-path]
 import { chromium } from 'playwright-core';
+import { spawn } from 'node:child_process';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -65,6 +66,15 @@ async function ui(fn, ...args) {
   if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
   return result.value;
 }
+
+/** The box once the overlay's entrance animations have finished, so a scale-in (its own or the tray's) doesn't read as movement. */
+const settledRect = async (sel) => {
+  await ui(function () {
+    const finite = this.getAnimations().filter((a) => a.effect?.getComputedTiming().endTime !== Infinity);
+    return Promise.all(finite.map((a) => a.finished));
+  });
+  return rect(sel);
+};
 
 const rect = (sel) =>
   ui(function (sel) {
@@ -168,7 +178,7 @@ await seed([]);
 // ---------- 01 tray stays on-screen ----------
 {
   const inside = async (sel) => {
-    const r = await rect(sel);
+    const r = await settledRect(sel);
     assert.ok(r.y >= 8 - 0.5 && r.bottom <= VP.height - 8 + 0.5 && r.x >= 8 - 0.5 && r.right <= VP.width - 8 + 0.5, `${sel} inside viewport: ${JSON.stringify(r)}`);
     return r;
   };
@@ -401,6 +411,7 @@ await seed([]);
     'row number': await colours('.item .tn'),
     'source line': await colours('.item .sub', '.tray'),
     placeholder: await colours('.item textarea', '.tray', '::placeholder'),
+    'daemon hint': await colours('.daemon-note', '.tray'),
   };
   for (const [name, { fg, bg }] of Object.entries(checks)) {
     const c = contrast(fg, bg);
@@ -519,7 +530,7 @@ await seed([]);
   }, s)));
   for (const r of regions) assert.deepEqual(r, { display: 'block', opacity: '0', pe: 'none' }, 'hidden toast stays rendered and click-through');
 
-  // Two stored-less snips: Send fails with an error that must go to the alert region.
+  // Two stored-less snips: Send copies them with a warning that must go to the alert region.
   await seed(snips(2));
   await click('.foot .primary');
   await wait(300);
@@ -708,6 +719,76 @@ await seed([]);
   assert.ok(await page.evaluate(() => document.activeElement?.className === 'e2e-menu-input'), 'the page keeps its focus');
   await click('button[aria-label="Resume picking"]');
   step('10 presses on the tray never reach the page or take its focus');
+}
+
+// ---------- 12 daemon offline ----------
+{
+  const DAEMON = 'http://127.0.0.1:7317/health';
+  const health = await (await fetch(DAEMON)).json();
+  const note = () =>
+    ui(function () {
+      const n = this.querySelector('.daemon-note');
+      return { offline: n.classList.contains('offline'), text: n.textContent, fits: n.scrollHeight <= n.clientHeight && n.scrollWidth <= n.clientWidth };
+    });
+  const until = async (what, ok, ms = 10_000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await wait(100)) if (await ok()) return;
+    assert.fail(`timed out waiting for ${what}`);
+  };
+  const collapsed = () => ui(function () { return getComputedStyle(this.querySelector('.pill')).display === 'flex'; });
+  const trayBoxes = () => Promise.all(['.tray', '.list', '.foot .primary', '.daemon-note'].map(settledRect));
+  const restart = () =>
+    spawn('bun', ['packages/daemon/src/cli.ts', 'daemon', '--data', health.dataDir], {
+      cwd: new URL('..', import.meta.url).pathname,
+      detached: true,
+      stdio: 'ignore',
+    }).unref();
+
+  if (await collapsed()) await click('.pill .expand');
+  await seed(snips(2));
+  const online = await note();
+  assert.ok(!online.offline && online.fits, 'online, the note is a hint that fits its two lines');
+  const trayBefore = await trayBoxes();
+  await click('button[aria-label="Collapse"]');
+  const pillBefore = await settledRect('.pill');
+  assert.ok(!(await ui(function () { return this.querySelector('.pill .expand').classList.contains('offline'); })), 'no mark on the strip while connected');
+
+  let options;
+  process.kill(health.pid);
+  try {
+    await until('the strip to show the daemon is down', () => ui(function () { return this.querySelector('.pill .expand').classList.contains('offline'); }));
+    assert.deepEqual(await settledRect('.pill'), pillBefore, 'the strip does not move or resize');
+    assert.match((await ax('.pill .expand')).name, /daemon not running$/, 'the mark is named');
+    await click('.pill .expand');
+    const off = await note();
+    assert.ok(off.offline, 'the tray shows the daemon is down');
+    assert.match(off.text, /daemon isn’t running\. Copy still works\. Run pinpoint daemon, or see setup\./);
+    assert.ok(off.fits, 'the offline note fits the same two lines');
+    assert.deepEqual(await trayBoxes(), trayBefore, 'the tray does not move or resize');
+
+    await click('.foot .primary');
+    await wait(300);
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    assert.match(copied, /## #1[\s\S]*## #2/, 'Copy still copies the batch');
+    assert.match(copied, /not saved \(the pinpoint daemon was not running\)/);
+    assert.match(await ui(function () { return this.querySelector('[role=alert]').textContent; }), /without their screenshots/);
+
+    options = await ctx.newPage();
+    await options.goto(`chrome-extension://${new URL(sw.url()).host}/options.html`);
+    await options.waitForFunction(() => /isn’t running/.test(document.getElementById('daemon').textContent));
+    assert.match(await options.locator('#daemon a').getAttribute('href'), /#setup$/, 'options page links to the install instructions');
+  } finally {
+    // The suite's prerequisite is a running daemon: put one back even when an assertion above failed.
+    restart();
+  }
+  await options.waitForFunction(() => /Daemon connected/.test(document.getElementById('daemon').textContent), null, { timeout: 10_000 });
+  await options.close();
+  await page.bringToFront();
+  await until('the tray note to go once the daemon is back', async () => !(await note()).offline);
+  assert.deepEqual(await trayBoxes(), trayBefore, 'still no movement after reconnecting');
+  await click('button[aria-label="Collapse"]');
+  assert.ok(!(await ui(function () { return this.querySelector('.pill .expand').classList.contains('offline'); })), 'the strip mark is gone');
+  assert.deepEqual(await settledRect('.pill'), pillBefore);
+  step('12 daemon offline: explained in strip, tray and options page; copy works; gone on reconnect, nothing moves');
 }
 
 await ctx.close();
