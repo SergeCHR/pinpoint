@@ -13,21 +13,31 @@ Collect several snips into a batch and press **Send**. You can paste the result 
 
 ## Setup
 
-Requires Bun ≥ 1.4 and a Chromium-based browser.
+You need a Chromium-based browser (Chrome, Edge, Brave, Arc…).
+
+**1. Install the CLI.** On macOS or Linux:
 
 ```sh
-bun install
-bun run build:ext                                  # → packages/extension/.output/chrome-mv3
-bun packages/daemon/src/cli.ts setup               # registers pinpoint with Claude Code, Codex and Cursor
+curl -fsSL https://raw.githubusercontent.com/OWNER/pinpoint/main/install.sh | sh
 ```
 
-`setup` finds the agents you have, shows exactly what it will change for each, and asks first (`--yes` accepts all, `--dry-run` only shows). It registers `pinpoint mcp`, which speaks MCP over stdio: it uses the daemon if one is running, and otherwise starts one in the background that keeps running after the agent exits (its output goes to `daemon.log` in the data folder). Running it again is safe; it only updates entries that are out of date. To register by hand, `mcp-config` prints the entry for each agent, plus the HTTP form for a daemon you keep running yourself:
+On Windows, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/OWNER/pinpoint/main/install.ps1 | iex
+```
+
+This downloads the binary for your system from the latest release, checks it against `SHA256SUMS`, puts it in `~/.local/bin` (Windows: `%LOCALAPPDATA%\pinpoint\bin`, added to your PATH), and runs `pinpoint setup`. Set `PINPOINT_VERSION=0.2.0` to install a particular release.
+
+`setup` finds Claude Code, Codex and Cursor, shows exactly what it will change for each, and asks first (`--yes` accepts all, `--dry-run` only shows; pass them as `| sh -s -- --yes`). It registers `pinpoint mcp`, which speaks MCP over stdio: it uses the daemon if one is running, and otherwise starts one in the background that keeps running after the agent exits (its output goes to `daemon.log` in the data folder). Running it again is safe; it only updates entries that are out of date. To register by hand, `pinpoint mcp-config` prints the entry for each agent, plus the HTTP form for a daemon you keep running yourself:
 
 ```sh
 claude mcp add --transport http pinpoint http://127.0.0.1:7317/mcp
 ```
 
-Load the extension: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `packages/extension/.output/chrome-mv3`.
+**2. Load the extension.** Until it's on the Chrome Web Store: download [`pinpoint-extension.zip`](https://github.com/OWNER/pinpoint/releases/latest/download/pinpoint-extension.zip) and unzip it, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select the unzipped folder.
+
+That's it. Snip something, press **Send**, and ask your agent to call `get_latest_batch`.
 
 ### Start at login
 
@@ -41,7 +51,7 @@ pinpoint service install      # also: service status, service uninstall
 |---|---|
 | **Linux** | A systemd user unit, `~/.config/systemd/user/pinpoint.service`, enabled and started. Logs: `journalctl --user -u pinpoint`. Without a systemd user session, start `pinpoint daemon` from your desktop's autostart. |
 | **macOS** | A LaunchAgent, `~/Library/LaunchAgents/pinpoint.daemon.plist`, loaded with `launchctl` and kept alive. Logs go to `daemon.log` in the data folder. |
-| **Windows** | A `pinpoint` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, which needs no admin rights. It starts `pinpointw.exe`, a copy of the binary marked as a GUI program so no console window opens, kept in the data folder. Re-run `service install` after updating pinpoint. |
+| **Windows** | A `pinpoint` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, which needs no admin rights. It starts `pinpointw.exe`, a copy of the binary marked as a GUI program so no console window opens, kept in the data folder. The install script refreshes it when you update. |
 
 Installing stops a daemon an agent already started, so the service owns the port.
 
@@ -93,6 +103,14 @@ Snips are stored in `batches/<id>/` inside the data folder and deleted after 14 
 
 ## Development
 
+To run from a clone instead (needs Bun ≥ 1.4):
+
+```sh
+bun install
+bun run build:ext                                  # → packages/extension/.output/chrome-mv3, load it unpacked
+bun packages/daemon/src/cli.ts setup               # registers `bun …/cli.ts mcp` with your agents
+```
+
 ```sh
 bun test                          # daemon, markdown and overlay unit tests
 bun run typecheck
@@ -105,6 +123,8 @@ The e2e build adds `<all_urls>` because headless Chromium has no toolbar to clic
 `bun run build:bin` cross-compiles the CLI into standalone binaries for Linux, macOS (x64 and arm64) and Windows x64, with a `SHA256SUMS`, in `dist/bin/`. `bun scripts/build-bin.ts linux-x64` builds just one.
 
 To release, bump `version` in `packages/daemon/package.json` and `packages/extension/package.json`, then push a tag `v<version>`. The release workflow runs the tests on Linux, macOS and Windows, builds the binaries and the extension zip, and attaches them with `SHA256SUMS` to a GitHub Release. CI runs the same tests on every push and pull request.
+
+`OWNER/pinpoint` is a placeholder for the GitHub repository. Before the first release, replace it in `install.sh`, `install.ps1`, `packages/shared/src/links.ts` and this README. To try the install scripts against a local build, point `PINPOINT_BASE_URL` at it: `PINPOINT_BASE_URL=file://$PWD/dist/bin sh install.sh` (`install.ps1` also takes a folder path).
 
 ## Not yet
 
