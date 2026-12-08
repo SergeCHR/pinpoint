@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DEFAULT_PORT } from '@pinpoint/shared';
 import { relay } from './relay';
 import { startDaemon } from './server';
+import { VERSION } from './version';
 
 const USAGE = `pinpoint <command>
 
@@ -12,6 +13,7 @@ const USAGE = `pinpoint <command>
   mcp [--port N]      MCP over stdio for agents; starts the daemon if it isn't running
   install-service     Write a systemd user unit for the daemon
   mcp-config          Print how to register the MCP server with agents
+  --version           Print the version
 `;
 
 function port(args: string[]): number {
@@ -81,7 +83,12 @@ Cursor (.cursor/mcp.json):
 `);
     break;
   }
+  case 'version':
+  case '--version':
+  case '-v':
+    console.log(VERSION);
+    break;
   default:
     console.log(USAGE);
-    process.exit(cmd === 'help' || cmd === '--help' ? 0 : 1);
+    process.exit(cmd === 'help' || cmd === '--help' || cmd === '-h' ? 0 : 1);
 }

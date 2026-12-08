@@ -100,6 +100,10 @@ bun run build:ext:e2e && bun run e2e && bun run e2e:ui
 
 The e2e build adds `<all_urls>` because headless Chromium has no toolbar to click, so it can't get `activeTab`. Never load that build day to day.
 
+`bun run build:bin` cross-compiles the CLI into standalone binaries for Linux, macOS (x64 and arm64) and Windows x64, with a `SHA256SUMS`, in `dist/bin/`. `bun scripts/build-bin.ts linux-x64` builds just one.
+
+To release, bump `version` in `packages/daemon/package.json` and `packages/extension/package.json`, then push a tag `v<version>`. The release workflow runs the tests on Linux, macOS and Windows, builds the binaries and the extension zip, and attaches them with `SHA256SUMS` to a GitHub Release. CI runs the same tests on every push and pull request.
+
 ## Not yet
 
 - Logic that relates snips to each other, such as gaps and alignment deltas between them. Page-coordinate rects are already stored for it.

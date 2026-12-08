@@ -10,13 +10,15 @@
     "daemon": "bun packages/daemon/src/cli.ts daemon",
     "dev:ext": "bun run --cwd packages/extension dev",
     "build:ext": "bun run --cwd packages/extension build",
+    "zip:ext": "bun run --cwd packages/extension zip",
     "playground": "bun run --cwd playground dev",
     "typecheck": "bun run --filter \"@pinpoint/*\" typecheck",
     "test": "bun test",
     "build:ext:e2e": "PINPOINT_E2E=1 bun run --cwd packages/extension build",
     "e2e": "node e2e/smoke.mjs",
     "e2e:ui": "node e2e/ui.mjs",
-    "icons": "bun scripts/icons.ts"
+    "icons": "bun scripts/icons.ts",
+    "build:bin": "bun scripts/build-bin.ts"
   },
   "devDependencies": {
     "playwright-core": "^1.64.1"

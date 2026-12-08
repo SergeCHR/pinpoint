@@ -16,7 +16,8 @@ afterAll(async () => {
       // already gone
     }
   }
-  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true })));
+  // Windows keeps daemon.log locked until the killed daemon has fully exited.
+  await Promise.all(dirs.map((d) => rm(d, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })));
 });
 
 function freePort(): number {
