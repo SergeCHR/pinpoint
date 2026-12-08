@@ -81,7 +81,7 @@ e2e/smoke.mjs       headless Chromium end-to-end test
 
 Marks drawn in the viewer are stored on the snip (`ink`, in CSS px from the crop's corner). The daemon draws them into `<snip>.marked.png` next to the original. The markdown and the MCP tools point the agent at the marked image and keep the original path alongside.
 
-Snips are stored in `~/.local/share/pinpoint/batches/<id>/` (override with `PINPOINT_DATA`) and deleted after 14 days. The daemon listens on `127.0.0.1:7317` (override with `PINPOINT_PORT`). It only accepts WebSocket connections from extension origins, and only MCP requests without a web `Origin`.
+Snips are stored in `batches/<id>/` inside the data folder and deleted after 14 days. The data folder is `$XDG_DATA_HOME/pinpoint` (default `~/.local/share/pinpoint`) on Linux, `~/Library/Application Support/pinpoint` on macOS and `%LOCALAPPDATA%\pinpoint` on Windows; `PINPOINT_DATA` overrides it. The daemon listens on `127.0.0.1:7317` (override with `PINPOINT_PORT`). It only accepts WebSocket connections from extension origins, and only MCP requests without a web `Origin`.
 
 ## Development
 
