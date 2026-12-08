@@ -56,6 +56,8 @@ export type ToBackground =
   | { t: 'batch:send' }
   | { t: 'tray:get' }
   | { t: 'tray:set'; pos: TrayPos }
+  /** Open the install instructions in a new tab. */
+  | { t: 'help' }
   | { t: 'close' };
 
 export interface SendResult {
@@ -63,6 +65,8 @@ export interface SendResult {
   /** Set when the daemon is down and the batch is a single snip: copy the image itself. */
   png?: string;
   error?: string;
+  /** The markdown was copied, but with something the user should know (screenshots not saved). */
+  warning?: string;
 }
 
 /** background -> content */

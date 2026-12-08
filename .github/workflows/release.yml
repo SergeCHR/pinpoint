@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Check the tag matches the package versions
+        run: |
+          for pkg in packages/daemon packages/extension; do
+            version="v$(jq -r .version "$pkg/package.json")"
+            if [ "$version" != "$GITHUB_REF_NAME" ]; then
+              echo "::error::$pkg/package.json is $version but the tag is $GITHUB_REF_NAME"
+              exit 1
+            fi
+          done
+      - run: bun run build:bin
+      - run: bun run zip:ext
+      - name: Collect the assets
+        run: |
+          cp packages/extension/.output/*-chrome.zip dist/bin/pinpoint-extension.zip
+          cd dist/bin && sha256sum pinpoint-* > SHA256SUMS
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/bin/* --title "$GITHUB_REF_NAME" --generate-notes

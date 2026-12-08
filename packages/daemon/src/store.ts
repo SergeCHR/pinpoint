@@ -1,18 +1,12 @@
 import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as v from 'valibot';
 import { Batch, markedImagePath, type Snip } from '@pinpoint/shared';
+import { dataDir } from './paths';
 import { decodePng, drawInk, encodePng } from './png';
 
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
-
-export function dataDir(): string {
-  if (process.env.PINPOINT_DATA) return process.env.PINPOINT_DATA;
-  const base = process.env.XDG_DATA_HOME || join(homedir(), '.local', 'share');
-  return join(base, 'pinpoint');
-}
 
 function checkId(id: string): string {
   if (!ID.test(id)) throw new Error(`invalid id: ${id}`);

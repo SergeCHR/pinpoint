@@ -1,0 +1,8 @@
+# Codex settings
+model = "gpt-5-codex" # the default model
+
+[mcp_servers.github]
+command = "github-mcp"   # keep this comment
+args = ["--stdio"]
+
+# trailing comment

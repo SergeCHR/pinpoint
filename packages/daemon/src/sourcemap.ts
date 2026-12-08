@@ -68,7 +68,8 @@ export function normalizeSource(source: string, scriptUrl: string): string {
     const script = new URL(scriptUrl);
     if (u.host !== script.host) return s;
     s = decodeURIComponent(u.pathname);
-    if (s.startsWith('/@fs/')) return s.slice('/@fs'.length);
+    // Vite serves files outside the root as /@fs/<absolute path>, which on Windows is /@fs/C:/…
+    if (s.startsWith('/@fs/')) return s.slice('/@fs'.length).replace(/^\/([A-Za-z]:\/)/, '$1');
     if (existsSync(s)) return s;
     return s.replace(/^\/+/, '');
   }

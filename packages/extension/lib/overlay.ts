@@ -18,6 +18,8 @@ const BLOCKED_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'cli
 const PEEK_DELAY = 220;
 const PEEK_WIDTH = 236;
 const SHOT = { width: 224, height: 150 };
+/** How often an overlay showing "daemon not running" asks the background to try connecting again. */
+const RETRY_MS = 3000;
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 const samePage = (url: string) => {
@@ -191,6 +193,10 @@ export class Overlay {
   private titleEl = h('span', { class: 'head-title' });
   private liveDot = h('span', { class: 'live' });
   private subEl = h('span');
+  /** Two fixed lines under the buttons: the daemon's status when it's down, a hint otherwise. Same height either way, so nothing moves. */
+  private daemonNote = h('div', { class: 'daemon-note', ariaLive: 'polite' });
+  private daemonOffline: boolean | undefined;
+  private retryTimer = 0;
   private pauseBtn = h('button', { class: 'icon' });
   private collapseBtn = h('button', { class: 'icon', title: 'Collapse', ariaLabel: 'Collapse' }, icon('collapse'));
   private pauseIcon = icon('pause');
@@ -280,6 +286,7 @@ export class Overlay {
     removeEventListener('blur', this.onWindowBlur);
     removeEventListener('resize', this.onResize);
     cancelAnimationFrame(this.raf);
+    this.syncRetry(false);
     this.closeViewer?.();
     this.hidePeek();
     this.pending = null;
@@ -666,7 +673,7 @@ export class Overlay {
     const headText = h('div', { class: 'head-text' }, this.titleEl, h('span', { class: 'head-sub' }, this.liveDot, this.subEl));
     const head = h('div', { class: 'tray-head' }, headText, this.pauseBtn, this.collapseBtn, closeBtn);
     const setNewLabel = stackedLabels(this.newBtn, ['Clear', 'Clear all?']);
-    const foot = h('div', { class: 'foot' }, this.messageEl, h('div', { class: 'row' }, this.newBtn, this.sendBtn));
+    const foot = h('div', { class: 'foot' }, this.messageEl, h('div', { class: 'row' }, this.newBtn, this.sendBtn), this.daemonNote);
     this.tray.append(head, this.listEl, foot);
 
     this.pill.append(this.pillN, h('span', { class: 'rule' }), this.pillPause, this.pillCopy, h('span', { class: 'rule' }), this.expandBtn);
@@ -770,6 +777,37 @@ export class Overlay {
     this.positionTray();
   }
 
+  private renderDaemon(offline: boolean) {
+    this.syncRetry(offline);
+    if (this.daemonOffline === offline) return;
+    this.daemonOffline = offline;
+    this.daemonNote.classList.toggle('offline', offline);
+    if (!offline) {
+      this.daemonNote.replaceChildren('Paste the copy into your agent, or it can fetch the batch with ', h('code', { textContent: 'get_latest_batch' }), '.');
+      return;
+    }
+    const help = h('button', { class: 'link', textContent: 'see setup', title: 'Open the install instructions in a new tab' });
+    help.addEventListener('click', () => void toBackground({ t: 'help' }));
+    this.daemonNote.replaceChildren(
+      h('b', { textContent: 'The pinpoint daemon isn’t running.' }),
+      ' Copy still works. Run ',
+      h('code', { textContent: 'pinpoint daemon' }),
+      ', or ',
+      help,
+      '.',
+    );
+  }
+
+  /** While the note says the daemon is down, nudge the background to retry, so the note goes as soon as it's up. */
+  private syncRetry(offline: boolean) {
+    const want = offline && this.active;
+    if (want && !this.retryTimer) this.retryTimer = window.setInterval(() => void toBackground({ t: 'state' }).catch(() => {}), RETRY_MS);
+    else if (!want && this.retryTimer) {
+      clearInterval(this.retryTimer);
+      this.retryTimer = 0;
+    }
+  }
+
   /** Runs whenever the tray or pill changes size too, so a growing tray never slides off-screen. */
   private positionTray() {
     const box = this.pos.collapsed ? this.pill : this.tray;
@@ -782,9 +820,11 @@ export class Overlay {
     const snips = s ? [...s.batch.snips].sort((a, b) => a.n - b.n) : [];
     const count = plural(snips.length, 'snip');
     update(this.titleEl, 'textContent', snips.length ? count : 'pinpoint');
-    update(this.subEl, 'textContent', this.paused ? 'Paused. The page works normally.' : `Picking · daemon ${s?.daemon ? 'connected' : 'offline'}`);
-    update(this.subEl, 'title', s?.daemon ? '' : 'Run `pinpoint daemon` to store screenshots and enable MCP');
-    this.liveDot.classList.toggle('off', this.paused || !s?.daemon);
+    // Until the first state arrives, assume connected rather than flash the offline note.
+    const offline = s ? !s.daemon : false;
+    update(this.subEl, 'textContent', this.paused ? 'Paused. The page works normally.' : 'Picking');
+    this.liveDot.classList.toggle('off', this.paused);
+    this.renderDaemon(offline);
     update(this.pauseBtn, 'ariaPressed', String(this.paused));
     update(this.pauseBtn, 'ariaLabel', this.paused ? 'Resume picking' : 'Pause picking');
     update(this.pauseBtn, 'title', this.paused ? 'Resume picking' : 'Pause picking (or hold Space)');
@@ -800,7 +840,9 @@ export class Overlay {
     this.pill.classList.toggle('empty', !snips.length);
     update(this.pillN, 'textContent', String(snips.length));
     update(this.pillN, 'title', count);
-    update(this.expandBtn, 'ariaLabel', `Expand pinpoint, ${count}${this.paused ? ', paused' : ''}`);
+    update(this.expandBtn, 'ariaLabel', `Expand pinpoint, ${count}${this.paused ? ', paused' : ''}${offline ? ', daemon not running' : ''}`);
+    update(this.expandBtn, 'title', offline ? 'Expand. The pinpoint daemon is not running; the tray says how to start it.' : 'Expand');
+    this.expandBtn.classList.toggle('offline', offline);
     update(this.sendBtn, 'textContent', s?.batch.sentAt ? 'Copy again' : snips.length ? `Copy ${count}` : 'Copy');
     update(this.sendBtn, 'disabled', !snips.length);
     update(this.newBtn, 'hidden', !snips.length);
@@ -1049,6 +1091,10 @@ export class Overlay {
     try {
       const res = await toBackground<SendResult>({ t: 'batch:send' });
       if (res.error) return this.toast(res.error, true);
+      if (res.warning) {
+        await navigator.clipboard.writeText(res.markdown);
+        return this.toast(res.warning, true);
+      }
       if (res.png) {
         const bytes = Uint8Array.from(atob(res.png), (c) => c.charCodeAt(0));
         await navigator.clipboard.write([

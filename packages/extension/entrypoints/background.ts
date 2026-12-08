@@ -3,6 +3,7 @@ import { defineBackground } from 'wxt/utils/define-background';
 import {
   type Batch,
   type DaemonRequest,
+  INSTALL_URL,
   isLiveUrl,
   type LiveTarget,
   type RawFrame,
@@ -340,6 +341,9 @@ async function handleContent(msg: ToBackground, sender: Browser.runtime.MessageS
       if (site) await set(local, `tray:${site}`, msg.pos);
       return {};
     }
+    case 'help':
+      await browser.tabs.create({ url: INSTALL_URL });
+      return {};
     case 'close':
       if (tab?.id !== undefined) await setActive(tab.id, false);
       return {};
@@ -367,10 +371,17 @@ async function sendBatch(): Promise<SendResult> {
     const png = await get<string | undefined>(local, `img:${only.id}`, undefined);
     return { markdown: renderBatch(batch, { missingImage: '(attached to this message)' }), png };
   }
-  return {
-    markdown: '',
-    error: 'The daemon is not running, so a batch with several screenshots cannot be sent. Start it with `pinpoint daemon`; your snips are kept.',
-  };
+  // Copy still works without the daemon; only the screenshots can't be included.
+  const n = batch.snips.length;
+  return daemon.connected
+    ? {
+        markdown: renderBatch(batch, { missingImage: 'not saved yet' }),
+        warning: `Copied ${n} snips, but the daemon is still saving some screenshots. Copy again in a moment to include them.`,
+      }
+    : {
+        markdown: renderBatch(batch, { missingImage: 'not saved (the pinpoint daemon was not running)' }),
+        warning: `Copied ${n} snips without their screenshots: the pinpoint daemon isn't running. Start it with \`pinpoint daemon\`, then copy again.`,
+      };
 }
 
 // ---------- wiring ----------
@@ -437,5 +448,6 @@ export default defineBackground(() => {
     await set(session, 'disabledTabs', tabs);
   });
 
-  listen<ToBackground>((msg, sender) => (sender.tab ? handleContent(msg, sender) : undefined));
+  // Tabs send everything; our options page only asks for the state, to show the daemon's status.
+  listen<ToBackground>((msg, sender) => (sender.tab || msg.t === 'state' ? handleContent(msg, sender) : undefined));
 });

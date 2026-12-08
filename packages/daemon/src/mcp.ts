@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { type Batch, type LiveTarget, markedImagePath, type Rect, renderBatch, renderSnip, type Snip } from '@pinpoint/shared';
 import type { Bridge } from './bridge';
 import type { Store } from './store';
+import { VERSION } from './version';
 
 type Content = CallToolResult['content'];
 
@@ -23,7 +24,7 @@ function liveTarget(snip: Snip, selector?: string, region?: Rect): LiveTarget {
 
 function buildServer(store: Store, bridge: Bridge): McpServer {
   const server = new McpServer(
-    { name: 'pinpoint', version: '0.1.0' },
+    { name: 'pinpoint', version: VERSION },
     {
       instructions:
         'pinpoint delivers UI elements the user marked in their browser, each with a note, screenshot, DOM, ' +

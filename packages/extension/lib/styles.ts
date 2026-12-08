@@ -150,6 +150,14 @@ ${field('.message')}
 .message { min-height: 34px; max-height: 96px; padding: 7px 10px; border-radius: 9px; }
 .row { display: flex; gap: 6px; }
 .row .primary { flex: 1; }
+/* Exactly two lines in both states, so the tray never changes size when the daemon comes or goes. */
+.daemon-note { height: 32px; overflow: hidden; padding: 0 4px; font-size: 11.5px; line-height: 16px; color: var(--ink3); }
+.daemon-note.offline { color: var(--ink2); }
+.daemon-note b { font-weight: 600; color: var(--ink); }
+.daemon-note code { font: 11px/16px ${MONO}; }
+.daemon-note .link { text-decoration: underline; text-underline-offset: 2px; color: var(--ink); }
+/* The strip has no room for words: a mark on the expand button, whose name and tooltip say what it means. Out of flow, so the strip keeps its size. */
+.expand.offline::after { content: ''; position: absolute; top: 4px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--danger); box-shadow: 0 0 0 2px var(--mat-strong); }
 
 .pill { position: fixed; flex-direction: column; align-items: center; gap: 2px; width: 40px; padding: 7px 0 4px; border-radius: 20px; cursor: grab; user-select: none; font-variant-numeric: tabular-nums; }
 .pill:active { cursor: grabbing; }

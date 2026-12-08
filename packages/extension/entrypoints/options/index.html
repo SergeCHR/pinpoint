@@ -11,10 +11,14 @@
       li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 15%, transparent); }
       code { font-size: 13px; }
       .muted { opacity: .65; }
+      .status { margin: 0 0 20px; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, currentColor 6%, transparent); }
+      .status b { font-weight: 600; }
+      .status code { font-size: 13px; }
     </style>
   </head>
   <body>
     <h1>pinpoint</h1>
+    <p id="daemon" class="status" role="status">Checking the daemon…</p>
     <p class="muted">Sites where pinpoint never runs. Add one from the toolbar icon's right-click menu (“Disable on this site”).</p>
     <ul id="list"></ul>
     <p class="muted">Keyboard shortcut: none by default. Set one at <code>chrome://extensions/shortcuts</code>.</p>

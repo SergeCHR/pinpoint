@@ -68,7 +68,10 @@ describe('normalizeSource', () => {
     ['turbopack:///[project]/src/app/page.tsx', 'src/app/page.tsx'],
     ['http://localhost:5173/src/App.tsx', 'src/App.tsx'],
     ['http://localhost:5173/@fs/home/me/lib/x.tsx', '/home/me/lib/x.tsx'],
-    ['file:///home/me/app/src/a.tsx', '/home/me/app/src/a.tsx'],
+    ['http://localhost:5173/@fs/C:/Users/me/lib/x.tsx', 'C:/Users/me/lib/x.tsx'],
+    process.platform === 'win32'
+      ? ['file:///C:/Users/me/app/src/a.tsx', 'C:\\Users\\me\\app\\src\\a.tsx']
+      : ['file:///home/me/app/src/a.tsx', '/home/me/app/src/a.tsx'],
     ['App.tsx', 'App.tsx'],
   ])('%s', (input, out) => expect(normalizeSource(input, script)).toBe(out));
 });
