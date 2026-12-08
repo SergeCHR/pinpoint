@@ -27,6 +27,8 @@ export interface Step {
   preview: string[];
   notes?: string[];
   apply?: () => Promise<void>;
+  /** Opt-in: `--yes` leaves it alone unless `--service` is also given. */
+  optional?: boolean;
 }
 
 const readText = (path: string) => readFile(path, 'utf8').catch(() => undefined);
@@ -113,10 +115,12 @@ export async function agentSteps(ctx: SetupContext, spec: ServerSpec): Promise<S
 export interface SetupOptions {
   yes: boolean;
   dryRun: boolean;
+  /** Accept the optional start-at-login step along with --yes. */
+  service?: boolean;
 }
 
 /** Shows each step, asks before applying it (unless --yes), and never writes under --dry-run. Returns how many changed. */
-export async function runSteps(ctx: SetupContext, steps: Step[], { yes, dryRun }: SetupOptions): Promise<number> {
+export async function runSteps(ctx: SetupContext, steps: Step[], { yes, dryRun, service }: SetupOptions): Promise<number> {
   let changed = 0;
   for (const step of steps) {
     ctx.print();
@@ -124,7 +128,12 @@ export async function runSteps(ctx: SetupContext, steps: Step[], { yes, dryRun }
     for (const line of step.preview) ctx.print(`    ${line}`);
     for (const note of step.notes ?? []) ctx.print(`  Note: ${note}`);
     if (!step.apply || !step.preview.length || dryRun) continue;
-    if (!yes && !(await ctx.confirm('  Apply this change? [y/N] '))) {
+    const accepted = yes && (!step.optional || service);
+    if (yes && !accepted) {
+      ctx.print('  Skipped (optional; add --service to accept it with --yes).');
+      continue;
+    }
+    if (!accepted && !(await ctx.confirm('  Apply this change? [y/N] '))) {
       ctx.print('  Skipped.');
       continue;
     }

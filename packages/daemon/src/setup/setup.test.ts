@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { claudeCommands, claudeStatus } from './claude';
 import { editCodex } from './codex';
 import { editCursor } from './cursor';
-import { type SetupContext, setup } from './index';
+import { runSteps, type SetupContext, setup, type Step } from './index';
 import { displayCommand, invocation } from './quote';
 import { type Edit, type ServerSpec, serverSpec } from './spec';
 
@@ -247,6 +247,18 @@ describe('setup', () => {
     await setup(yes.ctx, spec, { yes: true, dryRun: false });
     expect(yes.runs.length).toBe(1);
     expect((await files(yes.home)).codex).toBeString();
+  });
+
+  test('an optional step defaults to no: --yes skips it unless --service is given; a prompt can still accept it', async () => {
+    const { ctx, lines } = await machine(true);
+    let applied = 0;
+    const step: Step = { title: 'Start pinpoint at login (optional)', state: 'off', preview: ['run: pinpoint service install'], optional: true, apply: async () => void applied++ };
+    expect(await runSteps(ctx, [step], { yes: true, dryRun: false })).toBe(0);
+    expect(lines).toContain('  Skipped (optional; add --service to accept it with --yes).');
+    expect(await runSteps(ctx, [step], { yes: true, dryRun: false, service: true })).toBe(1);
+    expect(await runSteps(ctx, [step], { yes: false, dryRun: false })).toBe(1);
+    expect(await runSteps({ ...ctx, confirm: async () => false }, [step], { yes: false, dryRun: false })).toBe(0);
+    expect(applied).toBe(2);
   });
 
   test('agents that are not installed are reported, not configured', async () => {

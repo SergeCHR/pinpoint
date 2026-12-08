@@ -29,12 +29,21 @@ claude mcp add --transport http pinpoint http://127.0.0.1:7317/mcp
 
 Load the extension: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `packages/extension/.output/chrome-mv3`.
 
-Run the daemon in the background with systemd:
+### Start at login
+
+Agents start the daemon when they need it. To have the extension connected from login, before any agent runs, `setup` offers this as its last step (default No), or:
 
 ```sh
-bun packages/daemon/src/cli.ts install-service
-systemctl --user daemon-reload && systemctl --user enable --now pinpoint
+pinpoint service install      # also: service status, service uninstall
 ```
+
+| | |
+|---|---|
+| **Linux** | A systemd user unit, `~/.config/systemd/user/pinpoint.service`, enabled and started. Logs: `journalctl --user -u pinpoint`. Without a systemd user session, start `pinpoint daemon` from your desktop's autostart. |
+| **macOS** | A LaunchAgent, `~/Library/LaunchAgents/pinpoint.daemon.plist`, loaded with `launchctl` and kept alive. Logs go to `daemon.log` in the data folder. |
+| **Windows** | A `pinpoint` value under `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, which needs no admin rights. It starts `pinpointw.exe`, a copy of the binary marked as a GUI program so no console window opens, kept in the data folder. Re-run `service install` after updating pinpoint. |
+
+Installing stops a daemon an agent already started, so the service owns the port.
 
 ## Using it
 
