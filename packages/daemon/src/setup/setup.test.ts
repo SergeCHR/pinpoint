@@ -280,7 +280,8 @@ describe('setup', () => {
     const out = proc.stdout.toString();
     expect(proc.exitCode).toBe(0);
     expect(out).toContain('Dry run: nothing was changed.');
-    expect(out).toContain('Codex (~/.codex/config.toml): not registered yet (the file will be created)');
+    // Shown with the OS's own separators: ~\.codex\config.toml on Windows.
+    expect(out).toContain(`Codex (${join('~', '.codex', 'config.toml')}): not registered yet (the file will be created)`);
     expect(await files(home)).toEqual({ codex: undefined, cursor: undefined });
   });
 });
