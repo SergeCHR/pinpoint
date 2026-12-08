@@ -5,13 +5,19 @@ on:
     branches: [main] # PRs are covered by pull_request; tags by the release workflow, which calls this one
   pull_request:
   workflow_call:
+    inputs:
+      os:
+        description: JSON list of runner labels to test on
+        type: string
+        required: false
 
 jobs:
   test:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        # Callers can narrow this; push and pull_request runs always cover all three.
+        os: ${{ fromJSON(inputs.os || '["ubuntu-latest", "macos-latest", "windows-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4

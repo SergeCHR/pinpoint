@@ -7,6 +7,10 @@ on:
 jobs:
   test:
     uses: ./.github/workflows/ci.yml
+    with:
+      # The binaries are cross-compiled on Linux, and the tagged commit already passed
+      # macOS CI on its PR, so a release doesn't wait in the macOS runner queue.
+      os: '["ubuntu-latest", "windows-latest"]'
 
   release:
     needs: test
