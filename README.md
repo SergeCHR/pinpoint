@@ -18,13 +18,13 @@ You need a Chromium-based browser (Chrome, Edge, Brave, Arc…).
 **1. Install the CLI.** On macOS or Linux:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/OWNER/pinpoint/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/SergeCHR/pinpoint/main/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/OWNER/pinpoint/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/SergeCHR/pinpoint/main/install.ps1 | iex
 ```
 
 This downloads the binary for your system from the latest release, checks it against `SHA256SUMS`, puts it in `~/.local/bin` (Windows: `%LOCALAPPDATA%\pinpoint\bin`, added to your PATH), and runs `pinpoint setup`. Set `PINPOINT_VERSION=0.2.0` to install a particular release.
@@ -35,7 +35,7 @@ This downloads the binary for your system from the latest release, checks it aga
 claude mcp add --transport http pinpoint http://127.0.0.1:7317/mcp
 ```
 
-**2. Load the extension.** Until it's on the Chrome Web Store: download [`pinpoint-extension.zip`](https://github.com/OWNER/pinpoint/releases/latest/download/pinpoint-extension.zip) and unzip it, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select the unzipped folder.
+**2. Load the extension.** Until it's on the Chrome Web Store: download [`pinpoint-extension.zip`](https://github.com/SergeCHR/pinpoint/releases/latest/download/pinpoint-extension.zip) and unzip it, open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select the unzipped folder.
 
 That's it. Snip something, press **Send**, and ask your agent to call `get_latest_batch`.
 
@@ -126,7 +126,7 @@ The e2e build adds `<all_urls>` because headless Chromium has no toolbar to clic
 
 To release, bump `version` in `packages/daemon/package.json` and `packages/extension/package.json`, then push a tag `v<version>`. The release workflow runs the tests on Linux, macOS and Windows, builds the binaries and the extension zip, and attaches them with `SHA256SUMS` to a GitHub Release. CI runs the same tests on every push and pull request.
 
-`OWNER/pinpoint` is a placeholder for the GitHub repository. Before the first release, replace it in `install.sh`, `install.ps1`, `packages/shared/src/links.ts` and this README. To try the install scripts against a local build, point `PINPOINT_BASE_URL` at it: `PINPOINT_BASE_URL=file://$PWD/dist/bin sh install.sh` (`install.ps1` also takes a folder path).
+To try the install scripts against a local build, point `PINPOINT_BASE_URL` at it: `PINPOINT_BASE_URL=file://$PWD/dist/bin sh install.sh` (`install.ps1` also takes a folder path).
 
 ## Not yet
 

@@ -1,12 +1,12 @@
 # Installs the pinpoint CLI on Windows, then runs `pinpoint setup`. In PowerShell:
-#   irm https://raw.githubusercontent.com/OWNER/pinpoint/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/SergeCHR/pinpoint/main/install.ps1 | iex
 #
 # $env:PINPOINT_VERSION      a release to install, e.g. 0.2.0 (default: the latest)
 # $env:PINPOINT_BASE_URL     where to download the binary and SHA256SUMS from instead of the GitHub release: a URL or a folder
 # $env:PINPOINT_INSTALL_DIR  where to put pinpoint.exe (default: %LOCALAPPDATA%\pinpoint\bin)
 # $env:PINPOINT_SKIP_SETUP   set to 1 to only install the binary
 
-$PinpointRepo = 'OWNER/pinpoint' # maintainer: the GitHub owner/repo that publishes the releases
+$PinpointRepo = 'SergeCHR/pinpoint' # maintainer: the GitHub owner/repo that publishes the releases
 
 # One script block, so `irm | iex` leaves no settings behind in the user's session. Failures throw:
 # calling `exit` here would close their PowerShell window.

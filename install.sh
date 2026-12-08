@@ -1,6 +1,6 @@
 #!/bin/sh
 # Installs the pinpoint CLI on macOS or Linux, then runs `pinpoint setup`:
-#   curl -fsSL https://raw.githubusercontent.com/OWNER/pinpoint/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/SergeCHR/pinpoint/main/install.sh | sh
 # Arguments after `sh -s --` go to setup, e.g. `| sh -s -- --yes`.
 #
 # PINPOINT_VERSION      a release to install, e.g. 0.2.0 (default: the latest)
@@ -9,7 +9,7 @@
 # PINPOINT_SKIP_SETUP   set to 1 to only install the binary
 set -eu
 
-REPO="OWNER/pinpoint" # maintainer: the GitHub owner/repo that publishes the releases
+REPO="SergeCHR/pinpoint" # maintainer: the GitHub owner/repo that publishes the releases
 
 fail() {
   printf 'pinpoint install: %s\n' "$*" >&2
