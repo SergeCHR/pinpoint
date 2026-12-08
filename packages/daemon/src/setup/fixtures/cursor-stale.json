@@ -1,0 +1,13 @@
+{
+    "mcpServers": {
+        "github": {
+            "command": "github-mcp",
+            "args": ["--stdio"]
+        },
+        "pinpoint": {
+            "url": "http://127.0.0.1:7317/mcp",
+            "env": { "FOO": "bar" }
+        }
+    },
+    "otherSetting": true
+}

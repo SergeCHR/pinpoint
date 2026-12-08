@@ -18,23 +18,16 @@ Requires Bun ≥ 1.4 and a Chromium-based browser.
 ```sh
 bun install
 bun run build:ext                                  # → packages/extension/.output/chrome-mv3
-bun run daemon                                     # keep running (or install as a service, below)
-bun packages/daemon/src/cli.ts mcp-config          # prints the line for Claude Code / Codex / Cursor
+bun packages/daemon/src/cli.ts setup               # registers pinpoint with Claude Code, Codex and Cursor
 ```
 
-Load the extension: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `packages/extension/.output/chrome-mv3`.
-
-Register MCP once, for example for Claude Code:
-
-```sh
-claude mcp add --scope user pinpoint -- bun "$PWD/packages/daemon/src/cli.ts" mcp
-```
-
-`pinpoint mcp` speaks MCP over stdio. It uses the daemon if one is running, and otherwise starts one in the background that keeps running after the agent exits (its output goes to `daemon.log` in the data folder). If you'd rather keep the daemon running yourself, register the HTTP endpoint instead:
+`setup` finds the agents you have, shows exactly what it will change for each, and asks first (`--yes` accepts all, `--dry-run` only shows). It registers `pinpoint mcp`, which speaks MCP over stdio: it uses the daemon if one is running, and otherwise starts one in the background that keeps running after the agent exits (its output goes to `daemon.log` in the data folder). Running it again is safe; it only updates entries that are out of date. To register by hand, `mcp-config` prints the entry for each agent, plus the HTTP form for a daemon you keep running yourself:
 
 ```sh
 claude mcp add --transport http pinpoint http://127.0.0.1:7317/mcp
 ```
+
+Load the extension: open `chrome://extensions`, turn on Developer mode, choose **Load unpacked**, and select `packages/extension/.output/chrome-mv3`.
 
 Run the daemon in the background with systemd:
 

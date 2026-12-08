@@ -1,0 +1,16 @@
+model = "gpt-5-codex"
+
+# pinpoint, the old HTTP way
+[mcp_servers.pinpoint]
+url = "http://127.0.0.1:7317/mcp"
+args = [
+  "old",   # a multi-line array
+  "mcp",
+]
+startup_timeout_sec = 20 # the user's own setting
+
+[mcp_servers.pinpoint.env]
+FOO = "bar"
+
+[mcp_servers.other]
+command = "other" # untouched
