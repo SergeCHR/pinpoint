@@ -29,6 +29,8 @@ export const ExtRequest = v.variant('t', [
     /** Base64 PNG, no data: prefix. */
     png: v.string(),
   }),
+  /** The stored PNG for a snip, for the extension's screenshot viewer. Replies `{ png }` (base64) or an error. */
+  v.object({ t: v.literal('snip:image:get'), rid: v.string(), batchId: v.string(), snipId: v.string() }),
   v.object({ t: v.literal('resolve'), rid: v.string(), frames: v.array(RawFrame) }),
   v.object({ t: v.literal('batch:send'), rid: v.string(), batchId: v.string() }),
 ]);

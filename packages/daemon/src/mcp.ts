@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { type Batch, type LiveTarget, type Rect, renderBatch, renderSnip, type Snip } from '@pinpoint/shared';
+import { type Batch, type LiveTarget, markedImagePath, type Rect, renderBatch, renderSnip, type Snip } from '@pinpoint/shared';
 import type { Bridge } from './bridge';
 import type { Store } from './store';
 
@@ -46,8 +46,12 @@ function buildServer(store: Store, bridge: Bridge): McpServer {
     return { batch: found.batch, snip };
   }
 
-  async function image(snip: Snip): Promise<Content> {
-    const data = snip.screenshot.path ? await store.readImage(snip.screenshot.path) : undefined;
+  /** The screenshot as the user left it: with their marks drawn in, when there are any. */
+  async function image(snip: Snip, original = false): Promise<Content> {
+    const path = snip.screenshot.path;
+    if (!path) return [];
+    const marked = !original && snip.ink?.length ? await store.readImage(markedImagePath(path)) : undefined;
+    const data = marked ?? (await store.readImage(path));
     return data ? [{ type: 'image', data, mimeType: 'image/png' }] : [];
   }
 
@@ -82,7 +86,9 @@ function buildServer(store: Store, bridge: Bridge): McpServer {
     'get_snip',
     {
       title: 'Get one snip',
-      description: 'Returns one snip by its #N badge number, with its full captured data as JSON and its screenshot.',
+      description:
+        'Returns one snip by its #N badge number, with its full captured data as JSON and its screenshot. ' +
+        'If the user marked up the screenshot, the marked image comes first, then the original.',
       inputSchema: snipArgs,
       annotations: { readOnlyHint: true },
     },
@@ -95,6 +101,7 @@ function buildServer(store: Store, bridge: Bridge): McpServer {
           { type: 'text', text: renderSnip(snip) },
           { type: 'text', text: '```json\n' + JSON.stringify(snip, null, 2) + '\n```' },
           ...(await image(snip)),
+          ...(snip.ink?.length ? [{ type: 'text' as const, text: 'Original screenshot, without the marks:' }, ...(await image(snip, true))] : []),
         ],
       };
     },

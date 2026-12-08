@@ -2,7 +2,8 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as v from 'valibot';
-import { Batch } from '@pinpoint/shared';
+import { Batch, markedImagePath, type Snip } from '@pinpoint/shared';
+import { decodePng, drawInk, encodePng } from './png';
 
 const RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
@@ -21,6 +22,9 @@ function checkId(id: string): string {
 export class Store {
   readonly root: string;
   readonly batchesDir: string;
+
+  /** The ink last drawn into each marked PNG, so a sync that only changed a note doesn't redraw every image. */
+  private drawn = new Map<string, string>();
 
   constructor(root = dataDir()) {
     this.root = root;
@@ -44,6 +48,34 @@ export class Store {
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'batch.json'), JSON.stringify(batch, null, 2));
     await writeFile(join(this.root, 'current.json'), JSON.stringify({ batchId: batch.id }));
+    for (const snip of batch.snips) await this.drawMarks(batch.id, snip);
+  }
+
+  /** Keeps `<snip>.marked.png` in step with the snip's ink; the original PNG is never touched. */
+  private async drawMarks(batchId: string, snip: Snip) {
+    const original = this.imagePath(batchId, snip.id);
+    const marked = markedImagePath(original);
+    const key = JSON.stringify(snip.ink ?? []);
+    if (this.drawn.get(marked) === key) return;
+    if (!snip.ink?.length) {
+      await rm(marked, { force: true });
+      this.drawn.set(marked, key);
+      return;
+    }
+    let file: Buffer;
+    try {
+      file = await readFile(original);
+    } catch {
+      return; // the image hasn't arrived yet; the next sync draws it
+    }
+    try {
+      const img = decodePng(file);
+      drawInk(img, snip.ink, img.width / snip.screenshot.crop.width);
+      await writeFile(marked, encodePng(img));
+      this.drawn.set(marked, key);
+    } catch (err) {
+      console.error(`pinpoint: could not draw the marks on #${snip.n}: ${(err as Error).message}`);
+    }
   }
 
   async saveImage(batchId: string, snipId: string, pngBase64: string): Promise<string> {

@@ -42,12 +42,15 @@ systemctl --user daemon-reload && systemctl --user enable --now pinpoint
 | | |
 |---|---|
 | **Toolbar icon** | Turn pick mode on or off for this tab. There's no shortcut by default; you can set one at `chrome://extensions/shortcuts`. |
+| **Side strip** | pinpoint opens as a small strip on the right edge: snip count, pause, copy, and **‹** to expand the full tray. Drag it anywhere; the tray's **−** collapses back to it. |
 | **Click** | Snip the highlighted element. The page's own click handlers don't fire. |
 | **Drag** | Snip a region: every element inside it, or the element that contains it. |
-| `[` / `]` | Move the highlight to the parent or child. Or click a breadcrumb in the tray to snip that ancestor. |
-| **Hold `Space`** | Use the page normally while held, e.g. to open a modal. The tray also has a pause button. |
+| `[` / `]` | Move the highlight to the parent or child. |
+| **Hold `Space`** | Use the page normally while held, e.g. to open a modal. The strip and tray also have a pause button. |
 | **Enter / Esc** | Save or discard the note. |
-| **Send** | Copy the batch as markdown, and mark it as the latest batch for MCP. |
+| **Hover a row** | Preview the screenshot beside the tray. The snip's badge on the page lights up. |
+| **Zoom & mark up** | The row's zoom button (or a click on the preview) opens the screenshot. Draw on it with the pen (`P`) or box (`B`), pan with `V`, Space or scroll, zoom with ⌘/Ctrl+scroll, `+`/`−`, `0` to fit. |
+| **Copy** | Copy the batch as markdown, and mark it as the latest batch for MCP. |
 
 Hover states survive snipping: hover the menu open, then click the item.
 
@@ -60,7 +63,7 @@ On `localhost` and `127.0.0.1`, pick mode comes back after a reload or hot-reloa
 | Tool | |
 |---|---|
 | `get_latest_batch` | The last batch you sent (or the one in progress): markdown plus screenshots. |
-| `get_snip(n)` | One snip as rendered markdown, its full JSON, and its screenshot. |
+| `get_snip(n)` | One snip as rendered markdown, its full JSON, and its screenshot (marked up, then the original). |
 | `inspect(n, selector?)` | The element's live computed styles, box model and DOM (localhost only). |
 | `screenshot(n, selector?, region?)` | A fresh screenshot of the live page (localhost only), to check a fix. |
 
@@ -75,6 +78,8 @@ packages/extension  WXT / MV3: background worker, in-page overlay (closed shadow
 playground          a Vite + React page with deliberately off UI, for trying things out
 e2e/smoke.mjs       headless Chromium end-to-end test
 ```
+
+Marks drawn in the viewer are stored on the snip (`ink`, in CSS px from the crop's corner). The daemon draws them into `<snip>.marked.png` next to the original. The markdown and the MCP tools point the agent at the marked image and keep the original path alongside.
 
 Snips are stored in `~/.local/share/pinpoint/batches/<id>/` (override with `PINPOINT_DATA`) and deleted after 14 days. The daemon listens on `127.0.0.1:7317` (override with `PINPOINT_PORT`). It only accepts WebSocket connections from extension origins, and only MCP requests without a web `Origin`.
 

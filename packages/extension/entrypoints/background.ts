@@ -18,7 +18,7 @@ import { type Envelope, type FiberInfo, type LivePrepared, listen, type SendResu
 
 const MENU_SITE = 'disable-site';
 const MENU_TAB = 'disable-tab';
-const DEFAULT_TRAY: TrayPos = { x: 1, y: 0.5, collapsed: false };
+const DEFAULT_TRAY: TrayPos = { x: 1, y: 0.5, collapsed: true };
 
 const local = browser.storage.local;
 const session = browser.storage.session;
@@ -205,8 +205,8 @@ function flush(): Promise<void> {
         if (!png) continue;
         try {
           const { path } = await daemon.request<{ path: string }>({ t: 'snip:image', batchId: batch.id, snipId: snip.id, png });
+          // The local copy stays: the screenshot viewer reads it without a round trip to the daemon.
           snip.screenshot.path = path;
-          await local.remove(`img:${snip.id}`);
         } catch {
           // retried on the next flush
         }
@@ -262,9 +262,12 @@ async function handleContent(msg: ToBackground, sender: Browser.runtime.MessageS
     case 'state':
       return uiState();
     case 'reserve':
-      return mutate((b) => ({ id: shortId(), n: Math.max(0, ...b.snips.map((s) => s.n), reservedN) + 1 })).then((r) => {
-        reservedN = r.n;
-        return r;
+      return mutate((b) => {
+        // A tab holds at most one unsaved snip, so a new reservation replaces whatever it discarded.
+        if (tab?.id !== undefined) reserved.delete(tab.id);
+        const n = Math.max(0, ...b.snips.map((s) => s.n), ...reserved.values()) + 1;
+        if (tab?.id !== undefined) reserved.set(tab.id, n);
+        return { id: shortId(), n };
       });
     case 'capture': {
       if (!tab) throw new Error('no tab');
@@ -278,6 +281,7 @@ async function handleContent(msg: ToBackground, sender: Browser.runtime.MessageS
       if (!complete) await set(local, `src:${snip.id}`, { fibers: msg.fibers } satisfies PendingSources);
       await mutate((b) => {
         b.snips.push(snip);
+        reserved.delete(snip.tabId);
       });
       await flush();
       return {};
@@ -289,6 +293,21 @@ async function handleContent(msg: ToBackground, sender: Browser.runtime.MessageS
       });
       await flush();
       return {};
+    case 'snip:ink':
+      await mutate((b) => {
+        const s = b.snips.find((x) => x.id === msg.id);
+        if (s) s.ink = msg.ink;
+      });
+      await flush();
+      return {};
+    case 'snip:image': {
+      const png = await get<string | null>(local, `img:${msg.id}`, null);
+      if (png) return png;
+      // Snips stored before the local copy was kept only exist in the daemon.
+      const batch = await loadBatch();
+      if (!daemon.connected) throw new Error('The screenshot is stored by the daemon, which is not running.');
+      return (await daemon.request<{ png: string }>({ t: 'snip:image:get', batchId: batch.id, snipId: msg.id })).png;
+    }
     case 'snip:delete':
       await mutate((b) => {
         b.snips = b.snips.filter((x) => x.id !== msg.id);
@@ -306,7 +325,7 @@ async function handleContent(msg: ToBackground, sender: Browser.runtime.MessageS
       const old = await loadBatch();
       await local.remove(old.snips.flatMap((s) => [`thumb:${s.id}`, `img:${s.id}`, `src:${s.id}`]));
       await mutate((b) => Object.assign(b, newBatch()));
-      reservedN = 0;
+      reserved.clear();
       await flush();
       return {};
     }
@@ -327,7 +346,8 @@ async function handleContent(msg: ToBackground, sender: Browser.runtime.MessageS
   }
 }
 
-let reservedN = 0;
+/** Badge numbers handed to snips that are still open in a note box, by tab, so two tabs can't get the same one. */
+const reserved = new Map<number, number>();
 
 async function sendBatch(): Promise<SendResult> {
   await flush();

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtemp, rm, utimes } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, utimes } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { type Batch, renderBatch, SCHEMA_VERSION, type Snip } from '@pinpoint/shared';
+import { type Batch, markedImagePath, renderBatch, SCHEMA_VERSION, type Snip } from '@pinpoint/shared';
+import { decodePng, encodePng, INK_RGB } from './png';
 import { startDaemon } from './server';
 import { normalizeSource } from './sourcemap';
 import { Store } from './store';
@@ -46,6 +47,13 @@ describe('markdown', () => {
     expect(md).toContain('- Ancestors: `main > section.hero`');
   });
 
+  test('points a marked-up snip at the marked image and keeps the original', () => {
+    const md = renderBatch(batch([snip(1, { ink: [{ t: 'box', x: 1, y: 1, w: 9, h: 9 }, { t: 'pen', pts: [[0, 0], [5, 5]] }] })]));
+    expect(md).toContain('_Screenshot marked up (2 marks)._');
+    expect(md).toContain('- Screenshot: /tmp/x.marked.png (marks drawn by the user; original: /tmp/x.png)');
+    expect(renderBatch(batch([snip(1, { ink: [] })]))).not.toContain('marked up');
+  });
+
   test('says when the screenshot was never stored', () => {
     const s = snip(1, { screenshot: { crop: { x: 0, y: 0, width: 1, height: 1 }, truncated: true } });
     expect(renderBatch(batch([s]))).toContain('not stored');
@@ -80,6 +88,24 @@ describe('store', () => {
     const latest = await store.latest();
     expect(latest?.sent).toBe(true);
     expect(latest?.batch.sentAt).toBeString();
+  });
+
+  test('draws marks into a separate PNG and removes it once the marks are cleared', async () => {
+    const store = new Store(dir);
+    const png = encodePng({ width: 40, height: 20, data: new Uint8Array(40 * 20 * 4).fill(255) });
+    const path = await store.saveImage('b2', 's1', Buffer.from(png).toString('base64'));
+    // A 2x screenshot of a 20×10 CSS px crop.
+    const s = snip(1, { screenshot: { crop: { x: 0, y: 0, width: 20, height: 10 }, truncated: false, path }, ink: [{ t: 'box', x: 2, y: 2, w: 16, h: 6 }] });
+    await store.saveBatch({ ...batch([s]), id: 'b2' });
+    const marked = decodePng(await readFile(markedImagePath(path)));
+    expect([marked.width, marked.height]).toEqual([40, 20]);
+    const at = (x: number, y: number) => [...marked.data.subarray((y * 40 + x) * 4, (y * 40 + x) * 4 + 3)];
+    expect(at(4, 10)).toEqual(INK_RGB); // left edge of the box, at 2x
+    expect(at(20, 10)).toEqual([255, 255, 255]); // inside stays untouched
+    expect(decodePng(await readFile(path)).data.every((c) => c === 255)).toBe(true);
+
+    await store.saveBatch({ ...batch([{ ...s, ink: [] }]), id: 'b2' });
+    expect(await Bun.file(markedImagePath(path)).exists()).toBe(false);
   });
 
   test('rejects ids that could escape the data directory', () => {
@@ -136,6 +162,9 @@ describe('server', () => {
     expect((await call({ t: 'batch:sync', batch: batch([snip(1)]) })).ok).toBe(true);
     expect((await call({ t: 'batch:send', batchId: 'b1' })).ok).toBe(true);
     expect((await call({ t: 'batch:sync', batch: { nope: 1 } })).ok).toBe(false);
+    expect(await call({ t: 'snip:image', batchId: 'b1', snipId: 's1', png: 'iVBO' })).toMatchObject({ ok: true });
+    expect(await call({ t: 'snip:image:get', batchId: 'b1', snipId: 's1' })).toMatchObject({ ok: true, result: { png: 'iVBO' } });
+    expect(await call({ t: 'snip:image:get', batchId: 'b1', snipId: 'nope' })).toMatchObject({ ok: false });
     ws.close();
 
     const res = await fetch(url('/mcp'), {

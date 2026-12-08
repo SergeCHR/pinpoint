@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ACCENT, FIELD_BG, MUTED, ON_ACCENT, SURFACE, SURFACE_HOVER } from './styles';
+import { ACCENT, DARK, LIGHT, ON_ACCENT } from './styles';
 
 // WCAG 2.x relative luminance and contrast ratio.
 const luminance = (hex: string) => {
@@ -20,16 +20,13 @@ test('the contrast helper matches known WCAG values', () => {
   expect(contrast('#ffffff', '#ff5a1f')).toBeLessThan(3.2);
 });
 
-test('text on the accent (badges, hover label, Send) passes AA', () => {
+test('numbers on the accent (badges, row numbers, pill) pass AA', () => {
   expect(contrast(ON_ACCENT, ACCENT)).toBeGreaterThanOrEqual(AA);
 });
 
-test('muted text (hint, empty state, placeholders) passes AA on the tray and in fields', () => {
-  expect(contrast(MUTED, SURFACE)).toBeGreaterThanOrEqual(AA);
-  expect(contrast(MUTED, FIELD_BG)).toBeGreaterThanOrEqual(AA);
-});
-
-test('accent-coloured text on the tray passes AA, also on hovered buttons', () => {
-  expect(contrast(ACCENT, SURFACE)).toBeGreaterThanOrEqual(AA);
-  expect(contrast(ACCENT, SURFACE_HOVER)).toBeGreaterThanOrEqual(AA);
+test.each([
+  ['light', LIGHT],
+  ['dark', DARK],
+])('every text tier passes AA on the %s material', (_, t) => {
+  for (const ink of [t.ink, t.ink2, t.ink3]) expect(contrast(ink, t.mat)).toBeGreaterThanOrEqual(AA);
 });

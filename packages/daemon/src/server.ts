@@ -30,6 +30,11 @@ export async function startDaemon({ port, store = new Store() }: DaemonOptions) 
         return {};
       case 'snip:image':
         return { path: await store.saveImage(msg.batchId, msg.snipId, msg.png) };
+      case 'snip:image:get': {
+        const png = await store.readImage(store.imagePath(msg.batchId, msg.snipId));
+        if (!png) throw new Error('no stored image for this snip');
+        return { png };
+      }
       case 'resolve':
         return { sources: await resolveFrames(msg.frames) };
       case 'batch:send':

@@ -71,13 +71,12 @@ assert.equal(s3.region.elements.length, 3);
 assert.ok(batch.snips.every((s) => s.screenshot.path), 'every screenshot stored by the daemon');
 step(`sources resolved: ${batch.snips.map((s) => { const r = s.element?.react ?? s.region.elements[0].react; return `${r.source.file}:${r.source.line}`; }).join(', ')}`);
 
-// Send lives in a closed shadow root; CDP can still find it.
+// The pill's Copy button lives in a closed shadow root; CDP can still find it.
 const cdp = await ctx.newCDPSession(page);
 const { root } = await cdp.send('DOM.getDocument', { depth: -1, pierce: true });
 let send;
 const walk = (n) => {
-  const text = (m) => (m.nodeValue ?? '') + (m.children ?? []).map(text).join('');
-  if (!send && n.nodeName === 'BUTTON' && text(n).startsWith('Send')) send = n;
+  if (!send && n.nodeName === 'BUTTON' && n.attributes?.includes('Copy the batch')) send = n;
   for (const c of [...(n.children ?? []), ...(n.shadowRoots ?? [])]) walk(c);
 };
 walk(root);

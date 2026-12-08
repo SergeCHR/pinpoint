@@ -1,32 +1,30 @@
-import { SCHEMA_VERSION, type Rect, type Snip } from '@pinpoint/shared';
+import { type InkMark, SCHEMA_VERSION, type Rect, type Snip } from '@pinpoint/shared';
 import { captureElement, captureMember, pageInfo, regionMembers } from './collect';
+import { h, kbd } from './dom';
 import type { CaptureRequest, CaptureResult, FiberInfo, LivePrepared, SendResult, SnipDraft, TrayPos, UiState } from './messages';
 import { toBackground } from './messages';
 import { clampToViewport, placeLabel } from './geometry';
 import { icon } from './icons';
 import { descriptor, resolveSelector } from './selector';
-import { CSS } from './styles';
+import { drawInk, fitBox, forgetShots, ident, inkSvg, loadShot } from './shots';
+import { CSS, EASE } from './styles';
+import { openViewer } from './viewer';
 
 const DRAG_THRESHOLD = 4;
 const CROP_PADDING = 24;
 const BLOCKED_EVENTS = ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click', 'dblclick', 'auxclick', 'touchstart', 'touchend', 'dragstart'];
 
-type El<K extends keyof HTMLElementTagNameMap> = HTMLElementTagNameMap[K];
-
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<El<K>> & { class?: string } = {}, ...children: (Node | string)[]): El<K> {
-  const el = document.createElement(tag);
-  const { class: cls, ...rest } = props;
-  if (cls) el.className = cls;
-  Object.assign(el, rest);
-  el.append(...children);
-  return el;
-}
+/** The screenshot preview waits this long on a row before showing, and lingers this long after the pointer leaves. */
+const PEEK_DELAY = 220;
+const PEEK_WIDTH = 236;
+const SHOT = { width: 224, height: 150 };
 
 const frame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 const samePage = (url: string) => {
   const a = new URL(url);
   return a.origin === location.origin && a.pathname === location.pathname && a.search === location.search;
 };
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const isEditable = (el: Element | null) =>
   !!el && ((el as HTMLElement).isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
 
@@ -54,8 +52,22 @@ const blurAfterMouseClick = (e: MouseEvent) => {
   if (btn && e.detail > 0) btn.blur();
 };
 
+/**
+ * Play `el`'s `.enter` animation from the start; the class drops when it ends. A lasting entrance animation would
+ * replay whenever anything display:nones the overlay for a frame (a top-layer re-raise, a page script).
+ */
+function enter(el: HTMLElement) {
+  if (!el.classList.contains('enter')) return el.classList.add('enter');
+  for (const a of el.getAnimations()) if (a instanceof CSSAnimation) a.currentTime = 0;
+}
+
+/** Assign only on change: rewriting an unchanged text or attribute still dirties the DOM and its observers. */
+function update<T extends object, K extends keyof T>(el: T, key: K, value: T[K]) {
+  if (el[key] !== value) el[key] = value;
+}
+
 /** Skip no-op writes so an idle frame doesn't invalidate style. */
-function setStyle(el: HTMLElement, prop: 'transform' | 'width' | 'height', value: string) {
+function setStyle(el: HTMLElement, prop: 'transform' | 'translate' | 'width' | 'height', value: string) {
   if (el.style[prop] !== value) el.style[prop] = value;
 }
 
@@ -134,16 +146,25 @@ export class Overlay {
   /** Both live regions stay rendered: toggling display on a live region swallows its announcements. */
   private toastEl = h('div', { class: 'toast', role: 'status' });
   private alertEl = h('div', { class: 'toast error', role: 'alert' });
-  private tray = h('div', { class: 'tray' });
-  private pill = h('button', { class: 'pill' });
-  private noteBox = h('div', { class: 'note' });
-  private noteText = h('textarea', { placeholder: 'What feels off?  Shift+Enter for a new line' });
+  private tray = h('div', { class: 'tray glass' });
+  /** The collapsed tray, and the default: a vertical strip with the count, pause, copy, and a button to expand. */
+  private pill = h('div', { class: 'pill glass' });
+  private pillN = h('span', { class: 'n', ariaHidden: 'true' });
+  private pillPause = h('button', { class: 'icon' });
+  private pillCopy = h('button', { class: 'icon', title: 'Copy the batch as markdown', ariaLabel: 'Copy the batch' }, icon('copy'));
+  private expandBtn = h('button', { class: 'expand icon', title: 'Expand' }, icon('expand'));
+  private noteBox = h('div', { class: 'note glass' });
+  private noteText = h('textarea', { placeholder: 'What feels off?' });
+  /** Mouse shortcut only; keyboard users reach the viewer through each row's zoom button. */
+  private peek = h('div', { class: 'peek glass', ariaHidden: 'true' });
+  private hidePeek = () => {};
+  private closeViewer: (() => void) | null = null;
 
   private active = false;
   private paused = false;
   private passthrough = false;
   private state: UiState | undefined;
-  private pos: TrayPos = { x: 1, y: 0.5, collapsed: false };
+  private pos: TrayPos = { x: 1, y: 0.5, collapsed: true };
 
   private base: Element | null = null;
   private depth = 0;
@@ -154,10 +175,11 @@ export class Overlay {
   private shooting: { target: Target; n: number } | null = null;
   private busy = false;
   private markEls = new Map<string, Element | null>();
-  /** The hover target changed: re-render the breadcrumbs in the next frame's write phase. */
-  private crumbsStale = false;
+  /** The snip whose row (or preview) is under the pointer or focused: its page mark lights up. */
+  private litHover: number | null = null;
+  private litFocus: number | null = null;
   /** Mark/badge pairs reused across frames; extras are hidden, never destroyed. */
-  private markPool: { mark: HTMLElement; badge: HTMLElement }[] = [];
+  private markPool: { mark: HTMLElement; badge: HTMLElement; grow?: Animation }[] = [];
   /** samePage() per snip URL, valid while location.href is `pageUrlsFor`. */
   private pageUrls = new Map<string, boolean>();
   private pageUrlsFor = '';
@@ -166,23 +188,34 @@ export class Overlay {
   private resizeObserver = new ResizeObserver(() => this.positionTray());
 
   // tray parts that are updated in place
-  private countEl = h('span', { class: 'count' });
+  private titleEl = h('span', { class: 'head-title' });
+  private liveDot = h('span', { class: 'live' });
+  private subEl = h('span');
   private pauseBtn = h('button', { class: 'icon' });
   private collapseBtn = h('button', { class: 'icon', title: 'Collapse', ariaLabel: 'Collapse' }, icon('collapse'));
   private pauseIcon = icon('pause');
   private playIcon = icon('play');
-  private crumbsEl = h('div', { class: 'crumbs' });
-  private messageEl = h('textarea', { class: 'message', placeholder: 'Message for the whole batch (optional)', ariaLabel: 'Message for the whole batch' });
+  private pillPauseIcon = icon('pause');
+  private pillPlayIcon = icon('play');
+  private messageEl = h('textarea', { class: 'message', rows: 1, placeholder: 'Context for the whole batch', ariaLabel: 'Context for the whole batch' });
   private listEl = h('div', { class: 'list' });
-  private statusEl = h('span', { class: 'status' });
-  private sendBtn = h('button', { class: 'primary' });
-  private setSendLabel = stackedLabels(this.sendBtn, ['Send', 'Send again']);
+  private newBtn = h('button', { class: 'btn ghost', title: 'Remove every snip and start over' });
+  private sendBtn = h('button', { class: 'btn primary', title: 'Copy the batch as markdown; your agent can also fetch it with get_latest_batch' });
   private listKey = '';
+  /** The page's top-layer elements we last raised ourselves above. */
+  private below = new Set<Element>();
+  /** Rendered rows by snip id, with the key they were rendered from, so an update only touches rows that changed. */
+  private rows = new Map<string, { key: string; el: HTMLElement }>();
+  private labelKey = '';
+  /** Snip ids already shown in the list, so only a new one slides in. */
+  private seen: Set<string> | null = null;
+  /** Our element that took pointer capture during the current press (a drag): it gets the rest of the gesture, its click included, wherever the pointer is. Cleared on the next press, since lostpointercapture only fires lazily. */
+  private captured: Element | null = null;
 
   constructor() {
     const style = h('style', { textContent: CSS });
     this.root.append(style, this.layer);
-    this.layer.append(this.hoverBox, this.hoverLabel, this.dragBox, this.marks, this.noteBox, this.tray, this.pill, this.toastEl, this.alertEl);
+    this.layer.append(this.hoverBox, this.hoverLabel, this.dragBox, this.marks, this.noteBox, this.peek, this.tray, this.pill, this.toastEl, this.alertEl);
     // The host is the top-layer popover so the page's z-index can never cover it.
     this.host.setAttribute('popover', 'manual');
     this.host.style.cssText =
@@ -191,6 +224,7 @@ export class Overlay {
       'overflow: visible !important; pointer-events: none !important; display: block !important; z-index: 2147483647 !important;';
     this.buildTray();
     this.buildNote();
+    this.buildPeek();
     this.resizeObserver.observe(this.tray);
     this.resizeObserver.observe(this.pill);
     // Keep keystrokes typed into our UI away from the page's shortcut handlers.
@@ -198,6 +232,21 @@ export class Overlay {
       this.root.addEventListener(t, (e) => e.stopPropagation());
     }
     this.layer.addEventListener('click', blurAfterMouseClick);
+    this.layer.addEventListener('animationend', (e) => {
+      if (e.target === e.composedPath()[0]) (e.target as Element).classList.remove('enter', 'new');
+    });
+    const itemOf = (t: EventTarget | null) => {
+      const el = t instanceof Element ? t.closest<HTMLElement>('[data-item]') : null;
+      return el ? Number(el.dataset.item) : null;
+    };
+    this.layer.addEventListener('pointerover', (e) => (this.litHover = itemOf(e.target)));
+    this.layer.addEventListener('pointerout', (e) => {
+      // Leaving our UI for the page: relatedTarget is outside the shadow root.
+      if (!(e.relatedTarget instanceof Node) || !this.root.contains(e.relatedTarget)) this.litHover = null;
+    });
+    this.root.addEventListener('gotpointercapture', (e) => (this.captured = e.target as Element));
+    this.layer.addEventListener('focusin', (e) => (this.litFocus = itemOf(e.target)));
+    this.layer.addEventListener('focusout', (e) => (this.litFocus = itemOf(e.relatedTarget)));
   }
 
   // ---------- lifecycle ----------
@@ -231,16 +280,28 @@ export class Overlay {
     removeEventListener('blur', this.onWindowBlur);
     removeEventListener('resize', this.onResize);
     cancelAnimationFrame(this.raf);
+    this.closeViewer?.();
+    this.hidePeek();
     this.pending = null;
     this.host.hidePopover?.();
     this.host.remove();
   }
 
-  /** Re-show so we sit above popovers/dialogs the page opened after us. */
+  /**
+   * Re-show so we sit above popovers/dialogs the page opened after us. Only when there is a new one: hiding the
+   * popover display:nones our whole UI for a frame, which replays the tray's entrance and drops its scroll.
+   */
   private raise() {
+    const above = new Set(document.querySelectorAll(':popover-open, dialog:modal, :fullscreen'));
+    above.delete(this.host);
+    const fresh = [...above].some((el) => !this.below.has(el));
+    this.below = above;
     try {
-      if (this.host.matches(':popover-open')) this.host.hidePopover();
-      this.host.showPopover();
+      if (!this.host.matches(':popover-open')) this.host.showPopover();
+      else if (fresh) {
+        this.host.hidePopover();
+        this.host.showPopover();
+      }
     } catch {
       // popover unsupported: the max z-index fallback applies
     }
@@ -248,7 +309,9 @@ export class Overlay {
 
   setState(state: UiState) {
     this.state = state;
-    this.markEls.clear();
+    const ids = new Set(state.batch.snips.map((s) => s.id));
+    for (const id of this.markEls.keys()) if (!ids.has(id)) this.markEls.delete(id);
+    forgetShots(ids);
     this.renderTray();
   }
 
@@ -259,7 +322,7 @@ export class Overlay {
   }
 
   private get picking() {
-    return this.active && !this.paused && !this.passthrough && !this.busy;
+    return this.active && !this.paused && !this.passthrough && !this.busy && !this.closeViewer;
   }
 
   private candidate(): Element | null {
@@ -268,10 +331,38 @@ export class Overlay {
     return el;
   }
 
+  /**
+   * A press on our UI must never reach the page: its outside-click handlers would close the menu or modal the
+   * user is in the middle of. Stop the real event before any page listener runs and replay it non-composed, so it
+   * stays inside our shadow root. The real event's default actions (focus, text selection) still happen.
+   */
+  private isolate(e: Event) {
+    e.stopImmediatePropagation();
+    const target = this.innerTarget(e);
+    if (target?.getRootNode() !== this.root) return;
+    // Pulling focus off the page's element is also an outside interaction: buttons don't need it.
+    if (e.type === 'mousedown' && document.activeElement !== this.host && !isEditable(target)) e.preventDefault();
+    const init: Record<string, unknown> = {};
+    for (const k in e) init[k] = (e as unknown as Record<string, unknown>)[k];
+    init.composed = false;
+    target.dispatchEvent(new (e.constructor as typeof Event)(e.type, init));
+  }
+
+  /** The element inside our closed shadow root an event is aimed at: the window only sees the host. */
+  private innerTarget(e: Event): Element | null {
+    if (e.type === 'pointerdown' || e.type === 'touchstart') this.captured = null;
+    if (this.captured) return this.captured;
+    // A keyboard-activated click has no coordinates; it lands on the focused button.
+    if (e.type === 'click' && (e as MouseEvent).detail === 0) return this.root.activeElement;
+    const p = e instanceof MouseEvent ? e : (e as TouchEvent).changedTouches?.[0];
+    return p ? this.root.elementFromPoint(p.clientX, p.clientY) : null;
+  }
+
   private onBlocked = (e: Event) => {
-    if (!this.active || this.paused || this.passthrough) return;
+    if (!this.active) return;
     // A press that started on the page owns the gesture even if it ends over our tray.
-    if (this.isOwn(e) && !(this.down && e.type === 'pointerup')) return;
+    if (this.isOwn(e) && (this.paused || this.passthrough || !(this.down && e.type === 'pointerup'))) return this.isolate(e);
+    if (this.paused || this.passthrough) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     if (this.busy) {
@@ -314,7 +405,6 @@ export class Overlay {
     if (target instanceof Element && target !== this.base) {
       this.base = target;
       this.depth = 0;
-      this.crumbsStale = true;
     }
   };
 
@@ -336,7 +426,6 @@ export class Overlay {
       const before = this.candidate();
       this.depth = Math.max(0, this.depth + (e.key === '[' ? 1 : -1));
       if (this.candidate() === before && e.key === '[') this.depth--;
-      this.crumbsStale = true;
     } else return;
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -378,8 +467,14 @@ export class Overlay {
       const truncated = !contains(viewportRect(), rect);
       const crop = intersect({ x: rect.x - CROP_PADDING, y: rect.y - CROP_PADDING, width: rect.width + CROP_PADDING * 2, height: rect.height + CROP_PADDING * 2 }, viewportRect());
 
-      // Show this snip's mark in the shot, hide the rest of our UI.
+      // Show this snip's mark in the shot, hide the rest of our UI. The tray and pill only hide when they would
+      // be in the crop (with room for their shadow), so most snips don't blink them.
       this.shooting = { target, n };
+      for (const el of [this.tray, this.pill]) {
+        const r = el.getBoundingClientRect();
+        const near = intersect({ x: r.x - 32, y: r.y - 32, width: r.width + 64, height: r.height + 64 }, crop);
+        el.classList.toggle('in-shot', near.width > 0 && near.height > 0);
+      }
       this.layer.classList.add('capturing');
       await frame();
       await frame();
@@ -411,7 +506,9 @@ export class Overlay {
         fibers = probeFibers(els);
       }
       this.pending = { draft, png: shot.png, thumb: shot.thumb, fibers, target };
-      this.openNote(rect, n);
+      const comp = target.kind === 'element' ? fibers[0]?.components[0] : undefined;
+      const desc = draft.element?.descriptor ?? `region ${Math.round(rect.width)} × ${Math.round(rect.height)}`;
+      this.openNote(rect, n, comp ? `${comp} · ${desc}` : desc);
     } catch (err) {
       this.toast(`Snip failed: ${(err as Error).message}`, true);
     } finally {
@@ -452,16 +549,22 @@ export class Overlay {
     });
   }
 
-  private openNote(rect: Rect, n: number) {
-    const head = h('div', { class: 'note-head' }, h('span', { textContent: `#${n}` }), h('span', { textContent: 'Enter save · Esc discard' }));
-    this.noteBox.replaceChildren(head, this.noteText);
+  private openNote(rect: Rect, n: number, label: string) {
+    const head = h('div', { class: 'note-head' }, h('span', { class: 'tn', textContent: String(n) }), h('span', { textContent: label, title: label }));
+    const foot = h('div', { class: 'note-foot' }, h('span', {}, kbd('⏎'), ' Save'), h('span', {}, kbd('⇧⏎'), ' New line'), h('span', {}, kbd('esc'), ' Discard'));
+    this.noteBox.replaceChildren(head, this.noteText, foot);
     this.noteText.ariaLabel = `Note for #${n}`;
     this.noteText.value = '';
+    const w = 288;
+    const estH = 150;
+    const below = rect.y + rect.height + 10;
+    const y = below + estH < innerHeight ? below : Math.max(8, rect.y - estH - 10);
+    const x = Math.min(Math.max(8, rect.x), innerWidth - w - 8);
+    place(this.noteBox, { x, y });
+    // Grow out of the snipped element's corner; re-showing restarts the animation.
+    this.noteBox.style.transformOrigin = `${Math.min(Math.max(0, rect.x - x + 12), w)}px ${y > rect.y ? 0 : estH}px`;
     this.noteBox.style.display = 'block';
-    const w = 300;
-    const below = rect.y + rect.height + 8;
-    const y = below + 120 < innerHeight ? below : Math.max(8, rect.y - 128);
-    place(this.noteBox, { x: Math.min(Math.max(8, rect.x), innerWidth - w - 8), y });
+    enter(this.noteBox);
     this.noteText.focus({ preventScroll: true });
   }
 
@@ -487,21 +590,31 @@ export class Overlay {
     return el ? domRect(el) : null;
   }
 
-  private drawMarks(marks: Mark[]) {
+  private drawMarks(marks: Mark[], lit: number | null) {
     while (this.markPool.length < marks.length) {
       const pair = { mark: h('div', { class: 'mark' }), badge: h('div', { class: 'badge' }) };
       this.markPool.push(pair);
       this.marks.append(pair.mark, pair.badge);
     }
-    this.markPool.forEach(({ mark, badge }, i) => {
+    this.markPool.forEach((pair, i) => {
+      const { mark, badge } = pair;
       const m = marks[i];
       setHidden(mark, !m);
       setHidden(badge, !m);
       if (!m) return;
       placeBox(mark, m.r);
-      setStyle(badge, 'transform', `translate(${Math.max(2, m.r.x - 10)}px, ${Math.max(2, m.r.y - 10)}px)`);
+      setStyle(badge, 'translate', `${Math.max(2, m.r.x - 10)}px ${Math.max(2, m.r.y - 10)}px`);
       const n = String(m.n);
       if (badge.textContent !== n) badge.textContent = n;
+      const on = m.n === lit;
+      if (mark.hasAttribute('data-lit') !== on) {
+        mark.toggleAttribute('data-lit', on);
+        badge.toggleAttribute('data-lit', on);
+        // Reversing a running grow keeps an interrupted hover smooth instead of snapping back to the start.
+        if (pair.grow?.playState === 'running') pair.grow.reverse();
+        else if (!matchMedia('(prefers-reduced-motion: reduce)').matches)
+          pair.grow = badge.animate({ scale: on ? [1, 1.35] : [1.35, 1] }, { duration: 200, easing: EASE });
+      }
     });
   }
 
@@ -526,17 +639,20 @@ export class Overlay {
     const labelSize = { width: this.hoverLabel.offsetWidth, height: this.hoverLabel.offsetHeight };
 
     // Writes.
-    if (this.crumbsStale && !this.paused) this.renderCrumbs();
-    this.crumbsStale = false;
-    this.drawMarks(marks);
+    this.drawMarks(marks, this.litHover ?? this.litFocus);
     setHidden(this.hoverBox, !hover);
     setHidden(this.hoverLabel, !hover);
     if (el && hover) {
       placeBox(this.hoverBox, hover);
-      const text = `${descriptor(el)}  ${Math.round(hover.width)}×${Math.round(hover.height)}`;
-      if (this.hoverLabel.textContent !== text) this.hoverLabel.textContent = text;
+      const desc = descriptor(el);
+      const dims = `${Math.round(hover.width)} × ${Math.round(hover.height)}`;
+      const key = `${desc}\n${dims}`;
+      if (this.labelKey !== key) {
+        this.labelKey = key;
+        this.hoverLabel.replaceChildren(h('span', { textContent: desc }), h('small', { textContent: dims }));
+      }
       // Just unhidden, it measured 0×0: estimate from the monospace text so the first frame stays on-screen too.
-      const size = labelSize.width ? labelSize : { width: text.length * 7 + 12, height: 20 };
+      const size = labelSize.width ? labelSize : { width: (desc.length + dims.length) * 7 + 22, height: 22 };
       const at = placeLabel(hover, size, viewportRect());
       setStyle(this.hoverLabel, 'transform', `translate(${at.x}px, ${at.y}px)`);
     }
@@ -547,24 +663,26 @@ export class Overlay {
 
   private buildTray() {
     const closeBtn = h('button', { class: 'icon', title: 'Close pinpoint on this tab', ariaLabel: 'Close pinpoint on this tab' }, icon('close'));
-    const head = h('div', { class: 'tray-head' }, h('span', { class: 'title', textContent: 'pinpoint' }), this.countEl, this.pauseBtn, this.collapseBtn, closeBtn);
-    const kbd = (k: string) => h('kbd', { textContent: k });
-    // No innerHTML: Trusted Types pages would reject it.
-    const hint = h('div', { class: 'hint' }, 'Click to snip · drag for a region · ', kbd('['), ' ', kbd(']'), ' parent/child · hold ', kbd('Space'), ' to use the page · ', kbd('Esc'), ' cancel');
-    const newBtn = h('button', { title: 'Start over with an empty batch' });
-    const setNewLabel = stackedLabels(newBtn, ['New batch', 'Clear all?']);
-    const foot = h('div', { class: 'foot' }, this.statusEl, newBtn, this.sendBtn);
-    this.tray.append(head, this.crumbsEl, hint, this.messageEl, this.listEl, foot);
+    const headText = h('div', { class: 'head-text' }, this.titleEl, h('span', { class: 'head-sub' }, this.liveDot, this.subEl));
+    const head = h('div', { class: 'tray-head' }, headText, this.pauseBtn, this.collapseBtn, closeBtn);
+    const setNewLabel = stackedLabels(this.newBtn, ['Clear', 'Clear all?']);
+    const foot = h('div', { class: 'foot' }, this.messageEl, h('div', { class: 'row' }, this.newBtn, this.sendBtn));
+    this.tray.append(head, this.listEl, foot);
 
-    this.pauseBtn.addEventListener('click', () => {
-      this.paused = !this.paused;
-      this.renderTray();
-    });
+    this.pill.append(this.pillN, h('span', { class: 'rule' }), this.pillPause, this.pillCopy, h('span', { class: 'rule' }), this.expandBtn);
+
+    for (const b of [this.pauseBtn, this.pillPause]) {
+      b.addEventListener('click', () => {
+        this.paused = !this.paused;
+        this.renderTray();
+      });
+    }
+    this.pillCopy.addEventListener('click', () => void this.send());
     this.collapseBtn.addEventListener('click', (e) => {
       this.setCollapsed(true);
-      if (e.detail === 0) this.pill.focus();
+      if (e.detail === 0) this.expandBtn.focus();
     });
-    this.pill.addEventListener('click', (e) => {
+    this.expandBtn.addEventListener('click', (e) => {
       this.setCollapsed(false);
       if (e.detail === 0) this.collapseBtn.focus();
     });
@@ -575,6 +693,7 @@ export class Overlay {
     this.messageEl.addEventListener('change', () => void toBackground({ t: 'batch:message', message: this.messageEl.value }));
     this.messageEl.addEventListener('keydown', blurOnEscape);
     let confirmTimer = 0;
+    const newBtn = this.newBtn;
     newBtn.addEventListener('click', () => {
       // Two-step instead of confirm(), which would freeze the page.
       if (this.state?.batch.snips.length && newBtn.dataset.armed !== '1') {
@@ -582,13 +701,13 @@ export class Overlay {
         setNewLabel('Clear all?');
         confirmTimer = window.setTimeout(() => {
           delete newBtn.dataset.armed;
-          setNewLabel('New batch');
+          setNewLabel('Clear');
         }, 3000);
         return;
       }
       clearTimeout(confirmTimer);
       delete newBtn.dataset.armed;
-      setNewLabel('New batch');
+      setNewLabel('Clear');
       this.messageEl.value = '';
       void toBackground({ t: 'batch:new' });
     });
@@ -612,6 +731,7 @@ export class Overlay {
         const dx = ev.clientX - start.x;
         const dy = ev.clientY - start.y;
         if (!moved && Math.hypot(dx, dy) < 3) return;
+        if (!moved) this.hidePeek();
         moved = true;
         this.pos.x = (r.left + dx + r.width / 2) / innerWidth;
         this.pos.y = (r.top + dy + r.height / 2) / innerHeight;
@@ -636,76 +756,109 @@ export class Overlay {
   private setCollapsed(collapsed: boolean) {
     this.pos.collapsed = collapsed;
     void toBackground({ t: 'tray:set', pos: this.pos });
+    if (collapsed) this.hidePeek();
     this.layoutTray();
   }
 
   private layoutTray() {
-    this.tray.style.display = this.pos.collapsed ? 'none' : 'flex';
-    this.pill.style.display = this.pos.collapsed ? 'flex' : 'none';
+    const [shown, hidden] = this.pos.collapsed ? [this.pill, this.tray] : [this.tray, this.pill];
+    if (shown.style.display !== 'flex') {
+      shown.style.display = 'flex';
+      enter(shown);
+    }
+    hidden.style.display = 'none';
     this.positionTray();
   }
 
   /** Runs whenever the tray or pill changes size too, so a growing tray never slides off-screen. */
   private positionTray() {
     const box = this.pos.collapsed ? this.pill : this.tray;
-    place(box, clampToViewport(this.pos, box.getBoundingClientRect(), viewportRect()));
-  }
-
-  private renderCrumbs() {
-    const el = this.candidate();
-    if (!el) {
-      this.crumbsEl.replaceChildren(h('span', { class: 'crumbs-msg', textContent: 'Hover an element…' }));
-      return;
-    }
-    const chain: Element[] = [];
-    for (let p: Element | null = el; p && p !== document.documentElement && chain.length < 4; p = p.parentElement) chain.unshift(p);
-    const parts: Node[] = [];
-    chain.forEach((c, i) => {
-      if (i) parts.push(h('span', { class: 'sep', textContent: '›' }));
-      const d = descriptor(c);
-      const b = h('button', { textContent: d, class: c === el ? 'current' : '', title: `Snip ${d}` });
-      b.addEventListener('click', () => void this.snip({ kind: 'element', el: c }));
-      parts.push(b);
-    });
-    this.crumbsEl.replaceChildren(...parts);
+    // Layout size, not the bounding rect: the entrance animation scales the box down while it plays.
+    place(box, clampToViewport(this.pos, { width: box.offsetWidth, height: box.offsetHeight }, viewportRect()));
   }
 
   private renderTray() {
     const s = this.state;
     const snips = s ? [...s.batch.snips].sort((a, b) => a.n - b.n) : [];
-    this.countEl.textContent = snips.length === 1 ? '1 snip' : `${snips.length} snips`;
-    this.pauseBtn.ariaPressed = String(this.paused);
-    this.pauseBtn.ariaLabel = this.paused ? 'Resume picking' : 'Pause picking';
-    this.pauseBtn.title = this.paused ? 'Resume picking' : 'Pause picking (use the page normally)';
-    this.pauseBtn.replaceChildren(this.paused ? this.playIcon : this.pauseIcon);
+    const count = plural(snips.length, 'snip');
+    update(this.titleEl, 'textContent', snips.length ? count : 'pinpoint');
+    update(this.subEl, 'textContent', this.paused ? 'Paused. The page works normally.' : `Picking · daemon ${s?.daemon ? 'connected' : 'offline'}`);
+    update(this.subEl, 'title', s?.daemon ? '' : 'Run `pinpoint daemon` to store screenshots and enable MCP');
+    this.liveDot.classList.toggle('off', this.paused || !s?.daemon);
+    update(this.pauseBtn, 'ariaPressed', String(this.paused));
+    update(this.pauseBtn, 'ariaLabel', this.paused ? 'Resume picking' : 'Pause picking');
+    update(this.pauseBtn, 'title', this.paused ? 'Resume picking' : 'Pause picking (or hold Space)');
+    const pauseIcon = this.paused ? this.playIcon : this.pauseIcon;
+    if (this.pauseBtn.firstChild !== pauseIcon) this.pauseBtn.replaceChildren(pauseIcon);
+    update(this.pillPause, 'ariaPressed', String(this.paused));
+    update(this.pillPause, 'ariaLabel', this.pauseBtn.ariaLabel);
+    update(this.pillPause, 'title', this.pauseBtn.title);
+    const pillPauseIcon = this.paused ? this.pillPlayIcon : this.pillPauseIcon;
+    if (this.pillPause.firstChild !== pillPauseIcon) this.pillPause.replaceChildren(pillPauseIcon);
+    update(this.pillCopy, 'disabled', !snips.length);
     this.pill.classList.toggle('paused', this.paused);
-    this.pill.replaceChildren(h('span', { class: 'dot' }), `pinpoint · ${snips.length}`);
-    this.pill.ariaLabel = `Expand pinpoint, ${this.countEl.textContent}${this.paused ? ', paused' : ''}`;
-    this.statusEl.replaceChildren(h('span', { class: `dot${s?.daemon ? ' on' : ''}` }), s?.daemon ? 'daemon connected' : 'daemon offline');
-    this.statusEl.title = s?.daemon ? '' : 'Run `pinpoint daemon` to store screenshots and enable MCP';
-    this.setSendLabel(s?.batch.sentAt ? 'Send again' : 'Send');
-    if (s && this.root.activeElement !== this.messageEl) this.messageEl.value = s.batch.message;
-    if (!this.paused) this.renderCrumbs();
-    else this.crumbsEl.replaceChildren(h('span', { class: 'crumbs-msg', textContent: 'Paused — the page works normally.' }));
+    this.pill.classList.toggle('empty', !snips.length);
+    update(this.pillN, 'textContent', String(snips.length));
+    update(this.pillN, 'title', count);
+    update(this.expandBtn, 'ariaLabel', `Expand pinpoint, ${count}${this.paused ? ', paused' : ''}`);
+    update(this.sendBtn, 'textContent', s?.batch.sentAt ? 'Copy again' : snips.length ? `Copy ${count}` : 'Copy');
+    update(this.sendBtn, 'disabled', !snips.length);
+    update(this.newBtn, 'hidden', !snips.length);
+    if (s && this.root.activeElement !== this.messageEl) update(this.messageEl, 'value', s.batch.message);
 
     // Don't rebuild the list under the user's cursor while they edit a note.
-    const key = JSON.stringify(snips.map((x) => [x.id, x.note, s?.thumbs[x.id] ? 1 : 0, x.screenshot.path ? 1 : 0]));
+    const rowKey = (x: Snip) => JSON.stringify([x.n, x.page.url, x.element?.selector, ident(x), x.note, x.ink?.length ?? 0]);
+    const key = JSON.stringify(snips.map((x) => [x.id, rowKey(x)]));
     if (key === this.listKey || this.listEl.contains(this.root.activeElement)) return;
     this.listKey = key;
     if (!snips.length) {
-      this.listEl.replaceChildren(h('div', { class: 'empty', textContent: 'No snips yet. Click anything on the page.' }));
+      this.seen = new Set();
+      this.rows.clear();
+      const keys = h('div', { class: 'keys' }, kbd('Drag'), h('span', { textContent: 'Snip a region' }), kbd('[ ]'), h('span', { textContent: 'Parent / child' }), kbd('Space'), h('span', { textContent: 'Hold to use the page' }), kbd('Esc'), h('span', { textContent: 'Cancel' }));
+      this.listEl.replaceChildren(h('div', { class: 'empty' }, h('b', { textContent: 'Click anything that feels off' }), h('p', { textContent: 'Each snip carries a screenshot, styles and its source line.' }), keys));
       return;
     }
-    this.listEl.replaceChildren(...snips.map((x) => this.renderItem(x)));
+    // Reuse unchanged rows and leave rows already in place untouched: re-inserting a node restarts its animations.
+    const seen = this.seen;
+    const rows = new Map<string, { key: string; el: HTMLElement }>();
+    for (const x of snips) {
+      const k = rowKey(x);
+      const old = this.rows.get(x.id);
+      if (old?.key === k) rows.set(x.id, old);
+      else {
+        const el = this.renderItem(x);
+        if (seen && !seen.has(x.id)) el.classList.add('new');
+        rows.set(x.id, { key: k, el });
+      }
+    }
+    // Sizes the number column for the widest number, so every row's text starts at the same x.
+    this.listEl.style.setProperty('--digits', String(Math.max(...snips.map((x) => String(x.n).length))));
+    const want = [...rows.values()].map((r) => r.el);
+    for (const el of [...this.listEl.children]) if (!want.includes(el as HTMLElement)) el.remove();
+    want.forEach((el, i) => {
+      if (this.listEl.children[i] !== el) this.listEl.insertBefore(el, this.listEl.children[i] ?? null);
+    });
+    this.rows = rows;
+    this.seen = new Set(snips.map((x) => x.id));
   }
 
   private renderItem(s: Snip): HTMLElement {
-    const thumb = h('img', { class: 'thumb', alt: '', src: this.state?.thumbs[s.id] ?? '' });
-    const meta = h('div', { class: 'item-meta' }, h('span', { class: 'item-n', textContent: `#${s.n}` }));
-    const label = s.kind === 'region' ? 'region' : (s.element?.descriptor ?? '');
-    meta.append(h('span', { class: 'item-where', textContent: samePage(s.page.url) ? label : `${new URL(s.page.url).pathname} · ${label}` }));
-    if (samePage(s.page.url) && s.element && !resolveSelector(s.element.selector)) meta.append(h('span', { class: 'tag', textContent: 'detached', title: 'The element is not on the page any more' }));
-    const note = h('textarea', { value: s.note, placeholder: 'Add a note…', ariaLabel: `Note for #${s.n}` });
+    const id = ident(s);
+    const same = samePage(s.page.url);
+    const line = h('div', { class: 'line' }, h('span', { class: `name${id.mono ? ' mono' : ''}`, textContent: id.name, title: id.mono ? id.name : `${id.name} · ${id.descriptor}` }));
+    if (s.ink?.length) line.append(h('span', { class: 'marked', role: 'img', ariaLabel: 'Screenshot marked up', title: 'Screenshot marked up' }, icon('pen')));
+    if (!same) {
+      const path = new URL(s.page.url).pathname;
+      line.append(h('span', { class: 'where', textContent: `on ${path}`, title: `Snipped on ${path}, not on this page` }));
+    }
+    if (same && s.element && !resolveSelector(s.element.selector)) line.append(h('span', { class: 'tag', textContent: 'Detached', title: 'The element is not on the page any more' }));
+
+    const sub = h('div', { class: 'sub' });
+    if (id.source) sub.append(this.locButton(id.source), h('span', { class: 'sep', textContent: '·' }));
+    else if (id.unresolved) sub.append(h('span', { textContent: 'No source line', title: 'React reported the component but not where it was written' }), h('span', { class: 'sep', textContent: '·' }));
+    sub.append(h('span', { class: 'dims', textContent: id.dims }));
+
+    const note = h('textarea', { value: s.note, rows: 1, placeholder: 'Add a note', ariaLabel: `Note for #${s.n}` });
     note.addEventListener('keydown', (e) => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
@@ -714,9 +867,180 @@ export class Overlay {
     });
     note.addEventListener('keydown', blurOnEscape);
     note.addEventListener('change', () => void toBackground({ t: 'snip:note', id: s.id, note: note.value.trim() }));
-    const del = h('button', { class: 'icon', title: `Remove #${s.n}`, ariaLabel: `Remove #${s.n}` }, icon('close'));
+
+    const zoom = h('button', { class: 'icon', title: 'Zoom & mark up', ariaLabel: `Zoom and mark up #${s.n}` }, icon('zoom'));
+    zoom.dataset.view = String(s.n);
+    zoom.addEventListener('click', () => this.openViewer(s.id));
+    const del = h('button', { class: 'icon', title: 'Remove', ariaLabel: `Remove #${s.n}` }, icon('close'));
     del.addEventListener('click', () => void toBackground({ t: 'snip:delete', id: s.id }));
-    return h('div', { class: 'item' }, thumb, h('div', { class: 'item-body' }, meta, note), del);
+
+    const row = h('div', { class: 'item' }, h('span', { class: 'tn', textContent: String(s.n) }), h('div', { class: 'who' }, line, sub), note, h('div', { class: 'acts' }, zoom, del));
+    row.dataset.item = String(s.n);
+    row.dataset.id = s.id;
+    return row;
+  }
+
+  /** `File.tsx:LINE`, a button that copies the full path. Only the file name truncates. */
+  private locButton(src: { file: string; line: number; full: string }): HTMLButtonElement {
+    const file = h('span', { class: 'file', textContent: src.file.replace(/:\d+$/, '') });
+    const ln = h('span', { class: 'ln', textContent: `:${src.line}` });
+    const b = h('button', { class: 'loc', title: `Copy ${src.full}`, ariaLabel: `Copy source path ${src.full}` }, file, ln);
+    b.addEventListener('click', async () => {
+      if (b.dataset.done) return;
+      try {
+        await navigator.clipboard.writeText(src.full);
+      } catch (err) {
+        return this.toast(`Could not copy: ${(err as Error).message}`, true);
+      }
+      // Keep the width so "Copied" doesn't shift the size after it.
+      b.style.width = `${b.offsetWidth}px`;
+      b.dataset.done = '1';
+      b.replaceChildren(icon('check'), h('span', { textContent: 'Copied' }));
+      setTimeout(() => {
+        b.replaceChildren(file, ln);
+        b.style.width = '';
+        delete b.dataset.done;
+      }, 1500);
+    });
+    return b;
+  }
+
+  // ---------- screenshot preview and viewer ----------
+
+  private snipById(id: string) {
+    return this.state?.batch.snips.find((s) => s.id === id);
+  }
+
+  /** A `w`×`h` picture of the snip's screenshot with its marks on top, drawn once the image has loaded. Its parts are absolutely positioned against the nearest positioned ancestor. */
+  private shotPicture(s: Snip, w: number, h: number): HTMLElement {
+    const box = fitBox(s.screenshot.crop, w, h);
+    const wrap = document.createElement('div');
+    const svg = inkSvg(s.screenshot.crop.width, s.screenshot.crop.height);
+    Object.assign(svg.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+    drawInk(svg, s.ink ?? []);
+    wrap.append(svg);
+    void loadShot(s.id, this.state?.thumbs[s.id]).then((bmp) => {
+      if (!bmp) return;
+      const c = document.createElement('canvas');
+      c.width = Math.round(box.width * devicePixelRatio);
+      c.height = Math.round(box.height * devicePixelRatio);
+      Object.assign(c.style, { left: `${box.x}px`, top: `${box.y}px`, width: `${box.width}px`, height: `${box.height}px` });
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(bmp, 0, 0, c.width, c.height);
+      wrap.prepend(c);
+    });
+    return wrap;
+  }
+
+  private buildPeek() {
+    const peek = this.peek;
+    let shown: string | null = null;
+    let showT = 0;
+    let hideT = 0;
+    let over: HTMLElement | null = null;
+    const hide = () => {
+      clearTimeout(showT);
+      showT = 0;
+      peek.classList.remove('show');
+      shown = null;
+    };
+    this.hidePeek = hide;
+
+    const placeFor = (row: HTMLElement) => {
+      const s = this.snipById(row.dataset.id ?? '');
+      if (!s || this.pos.collapsed || !row.isConnected || this.closeViewer) return hide();
+      if (shown !== s.id) {
+        shown = s.id;
+        peek.dataset.item = String(s.n);
+        const id = ident(s);
+        const shot = h('button', { class: 'shot', tabIndex: -1 }, this.shotPicture(s, SHOT.width, SHOT.height), h('span', { class: 'chip' }, icon('zoom'), 'Zoom & mark up'));
+        shot.addEventListener('click', () => this.openViewer(s.id));
+        peek.replaceChildren(shot, h('div', { class: 'peek-cap' }, h('span', { textContent: id.descriptor }), h('span', { textContent: id.dims })));
+      }
+      // Beside the tray and centred on the row, on whichever side with room keeps the snip's own mark
+      // (and then the others) uncovered.
+      const t = this.tray.getBoundingClientRect();
+      const r = row.getBoundingClientRect();
+      const w = PEEK_WIDTH;
+      const ph = peek.offsetHeight;
+      const mid = r.top + r.height / 2;
+      const gap = 10;
+      const y = Math.min(Math.max(8, mid - ph / 2), innerHeight - ph - 8);
+      const xs = [t.left - w - gap, t.right + gap].filter((x) => x >= 8 && x + w <= innerWidth - 8);
+      if (t.left - w - gap < 8) xs.reverse();
+      const rects = new Map(this.state!.batch.snips.filter((x) => this.isSamePage(x.page.url)).map((x) => [x.id, this.snipRect(x)]));
+      const own = rects.get(s.id) ?? null;
+      const others = [...rects].filter(([k, v]) => k !== s.id && v).map(([, v]) => v!);
+      const hits = (m: Rect, x: number) => x < m.x + m.width + 14 && x + w > m.x - 14 && y < m.y + m.height + 14 && y + ph > m.y - 14;
+      const cost = (x: number, side: number) => (own && hits(own, x) ? 1000 : 0) + others.filter((m) => hits(m, x)).length * 100 + side * 40;
+      const [a, b] = xs;
+      const x = a === undefined ? t.left - w - gap : b !== undefined && cost(b, 1) < cost(a, 0) ? b : a;
+      const pos = { x, y };
+      // left/top, not transform: the entrance animates `scale`, which would also scale a translate.
+      place(peek, pos);
+      // Commit a hidden preview's position before .show turns on the top transition, so it appears in place.
+      if (!peek.classList.contains('show')) void getComputedStyle(peek).top;
+      peek.style.transformOrigin = `${pos.x < t.left ? w : 0}px ${Math.min(Math.max(0, mid - pos.y), ph)}px`;
+      peek.classList.add('show');
+    };
+    // Intent delay so skimming the list doesn't flash screenshots over the page; once open it follows instantly.
+    const want = (row: HTMLElement, now = false) => {
+      clearTimeout(hideT);
+      clearTimeout(showT);
+      if (now || peek.classList.contains('show')) placeFor(row);
+      else
+        showT = window.setTimeout(() => {
+          showT = 0;
+          placeFor(row);
+        }, PEEK_DELAY);
+    };
+    const leave = () => {
+      clearTimeout(showT);
+      showT = 0;
+      over = null;
+      clearTimeout(hideT);
+      hideT = window.setTimeout(hide, PEEK_DELAY);
+    };
+    // pointermove, not pointerover: after a scroll hides the preview, the next move brings it back.
+    this.listEl.addEventListener('pointermove', (e) => {
+      if (e.pointerType === 'touch') return;
+      const row = (e.target as Element).closest<HTMLElement>('[data-item]');
+      if (row && (row !== over || (shown === null && !showT))) want(row);
+      else if (!row && over) leave();
+      over = row;
+    });
+    this.listEl.addEventListener('pointerleave', leave);
+    peek.addEventListener('pointerenter', () => clearTimeout(hideT));
+    peek.addEventListener('pointerleave', leave);
+    this.listEl.addEventListener('scroll', hide, { passive: true });
+  }
+
+  private openViewer(snipId: string) {
+    const s = this.snipById(snipId);
+    if (!s || this.closeViewer) return;
+    this.hidePeek();
+    if (this.pending) void this.commit();
+    const n = s.n;
+    const close = openViewer({
+      root: this.root,
+      layer: this.layer,
+      snip: s,
+      id: ident(s),
+      shot: loadShot(s.id, this.state?.thumbs[s.id]),
+      onInk: (ink: InkMark[]) => {
+        s.ink = ink;
+        void toBackground({ t: 'snip:ink', id: s.id, ink }).catch((err: Error) => this.toast(`Could not save the marks: ${err.message}`, true));
+      },
+      onClose: () => {
+        this.closeViewer = null;
+        this.listKey = '';
+        this.renderTray();
+        this.listEl.querySelector<HTMLElement>(`[data-view="${n}"]`)?.focus({ preventScroll: true });
+      },
+    });
+    this.closeViewer = close;
   }
 
   private async send() {

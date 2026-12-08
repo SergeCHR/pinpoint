@@ -1,4 +1,4 @@
-import type { Batch, Edges, NodeSummary, ReactInfo, Rect, Snip } from './schema';
+import { type Batch, type Edges, markedImagePath, type NodeSummary, type ReactInfo, type Rect, type Snip } from './schema';
 
 export const PREAMBLE =
   'The user marked these UI elements in the browser and left a note on each. ' +
@@ -38,10 +38,14 @@ export interface RenderOptions {
 export function renderSnip(s: Snip, opts: RenderOptions = {}): string {
   const out: string[] = [heading(s), ''];
   out.push(`**Note:** ${s.note.trim() || '(no note)'}`, '');
+  // Only the daemon draws marks, so without a stored image there is no marked one to point at.
+  const marks = s.screenshot.path ? (s.ink?.length ?? 0) : 0;
+  if (marks) out.push(`_Screenshot marked up (${marks} mark${marks === 1 ? '' : 's'})._`, '');
 
   const p = s.page;
   out.push(`- Page: ${p.url} — viewport ${p.viewport.width}×${p.viewport.height} @${p.dpr}x, ${p.colorScheme}`);
-  const shot = s.screenshot.path ?? opts.missingImage ?? '(not stored — daemon was not running)';
+  const stored = s.screenshot.path && (marks ? `${markedImagePath(s.screenshot.path)} (marks drawn by the user; original: ${s.screenshot.path})` : s.screenshot.path);
+  const shot = stored || (opts.missingImage ?? '(not stored — daemon was not running)');
   out.push(`- Screenshot: ${shot}${s.screenshot.truncated ? ' (truncated: element extends past the viewport)' : ''}`);
 
   if (s.element) {

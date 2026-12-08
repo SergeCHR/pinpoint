@@ -90,7 +90,7 @@ async function click(sel) {
   await page.mouse.click(r.x + r.width / 2, r.y + r.height / 2);
 }
 
-const focused = () => ui(function () { return this.activeElement ? this.activeElement.className || this.activeElement.localName : null; });
+const focused = () => ui(function () { return this.activeElement ? this.activeElement.className.split(' ')[0] || this.activeElement.localName : null; });
 
 // ---------- seeding the batch through the background's storage + state message ----------
 
@@ -156,6 +156,15 @@ await page.waitForSelector('.card-cta');
 await activate();
 await seed([]);
 
+// ---------- 00 opens collapsed ----------
+{
+  assert.ok(await ui(function () { return getComputedStyle(this.querySelector('.pill')).display === 'flex' && getComputedStyle(this.querySelector('.tray')).display === 'none'; }), 'opens as the pill');
+  assert.equal((await ax('.pill .expand')).name, 'Expand pinpoint, 0 snips');
+  assert.ok(await ui(function () { return this.querySelector('.pill button[aria-label="Copy the batch"]').disabled; }), 'copy is disabled with no snips');
+  await click('.pill .expand');
+  step('00 opens as the collapsed pill; its expand button opens the tray');
+}
+
 // ---------- 01 tray stays on-screen ----------
 {
   const inside = async (sel) => {
@@ -194,7 +203,7 @@ await seed([]);
 // ---------- 02 pill keyboard reachable ----------
 {
   // Still collapsed from above, with 10 snips.
-  const a = await ax('.pill');
+  const a = await ax('.pill .expand');
   assert.equal(a.role, 'button');
   assert.equal(a.name, 'Expand pinpoint, 10 snips');
 
@@ -206,10 +215,10 @@ await seed([]);
   let reached = false;
   for (let i = 0; i < 40 && !reached; i++) {
     await page.keyboard.press('Tab');
-    reached = (await focused()) === 'pill';
+    reached = (await focused()) === 'expand';
   }
   assert.ok(reached, 'Tab reaches the pill');
-  const ring = await ui(function () { const p = this.querySelector('.pill'); return p.matches(':focus-visible') && getComputedStyle(p).outlineStyle; });
+  const ring = await ui(function () { const p = this.querySelector('.pill .expand'); return p.matches(':focus-visible') && getComputedStyle(p).outlineStyle; });
   assert.equal(ring, 'solid', 'pill shows a focus ring');
   await page.keyboard.press('Enter');
   await wait(100);
@@ -217,14 +226,16 @@ await seed([]);
   assert.equal(await focused(), 'icon', 'focus moves to the Collapse button');
   await page.keyboard.press(' ');
   await wait(100);
-  assert.equal(await focused(), 'pill', 'collapsing by keyboard focuses the pill');
+  assert.equal(await focused(), 'expand', 'collapsing by keyboard focuses the expand button');
   await page.keyboard.press(' ');
   await wait(100);
   assert.ok(await ui(function () { return getComputedStyle(this.querySelector('.tray')).display === 'flex'; }), 'Space expands');
 
   await click('button[aria-label="Pause picking"]');
   await click('button[aria-label="Collapse"]');
-  assert.equal((await ax('.pill')).name, 'Expand pinpoint, 10 snips, paused');
+  assert.equal((await ax('.pill .expand')).name, 'Expand pinpoint, 10 snips, paused');
+  const pillPause = await ax('.pill button[aria-pressed]');
+  assert.deepEqual([pillPause.name, pillPause.pressed], ['Resume picking', 'true'], 'the pill pause mirrors the tray');
   const before = await rect('.pill');
   await page.mouse.move(before.x + 20, before.y + 10);
   await page.mouse.down();
@@ -235,25 +246,29 @@ await seed([]);
   assert.ok(Math.abs(after.x - before.x) > 100, 'drag moves the pill');
   assert.ok(await ui(function () { return getComputedStyle(this.querySelector('.pill')).display !== 'none'; }), 'drag does not expand');
   assert.equal(await focused(), null, 'a pill drag leaves nothing focused for Space to press');
-  await click('.pill');
+  await click('.pill .expand');
   assert.ok(await ui(function () { return getComputedStyle(this.querySelector('.tray')).display === 'flex'; }), 'click expands');
   await click('button[aria-label="Resume picking"]');
-  step('02 pill is a focusable, named button; drag still moves it');
+  step('02 pill expands by keyboard and mouse, mirrors pause; drag still moves it');
 }
 
 // ---------- 03 labelled icon buttons ----------
 {
   await seed(snips(3));
+  await wait(400); // let the tray's entrance animation (a scale) finish before measuring
   const pause = await ax('.tray-head button[aria-pressed]');
   assert.deepEqual([pause.name, pause.pressed], ['Pause picking', 'false']);
   assert.equal((await ax('button[title="Collapse"]')).name, 'Collapse');
   assert.equal((await ax('button[title="Close pinpoint on this tab"]')).name, 'Close pinpoint on this tab');
-  assert.equal((await ax('.item button.icon')).name, 'Remove #1');
+  assert.equal((await ax('.item button[title="Remove"]')).name, 'Remove #1');
+  assert.equal((await ax('.item button[data-view]')).name, 'Zoom and mark up #1');
   const icons = await ui(function () {
-    return [...this.querySelectorAll('button.icon')].map((b) => {
+    return [...this.querySelectorAll('.tray button.icon')].map((b) => {
       const r = b.getBoundingClientRect();
       const svg = b.querySelector('svg').getBoundingClientRect();
-      return { text: b.textContent.trim(), w: r.width, h: r.height, svg: [svg.width, svg.height], title: b.title };
+      // ::before extends the hit area past the visible box.
+      const grow = -parseFloat(getComputedStyle(b, '::before').top) * 2 || 0;
+      return { text: b.textContent.trim(), w: r.width + grow, h: r.height + grow, svg: [svg.width, svg.height], title: b.title };
     });
   });
   for (const i of icons) {
@@ -297,68 +312,82 @@ await seed([]);
   const viaKeyboard = await ui(function () { const b = this.activeElement; return [b?.ariaLabel, b?.matches(':focus-visible')]; });
   assert.deepEqual(viaKeyboard, ['Collapse', true], 'Tab reaches tray buttons with a focus ring');
   await page.keyboard.press('Enter');
-  assert.equal(await focused(), 'pill', 'Enter activates');
+  assert.equal(await focused(), 'expand', 'Enter activates');
   await page.keyboard.press('Enter');
   step('04 mouse clicks drop focus; keyboard activation still works (Send checked below)');
 }
 
-// ---------- 05 stable crumb row ----------
+// ---------- 05 ledger rows, screenshot preview, mark-up viewer ----------
 {
-  await page.evaluate(() => {
-    const tw = 'flex items-center justify-between gap-4 rounded-xl border border-zinc-200 bg-white px-6 py-4 shadow-sm hover:shadow-md transition-all';
-    let parent = document.body;
-    for (let i = 0; i < 6; i++) {
-      const d = document.createElement('div');
-      d.id = `deeply-nested-container-${'abc'[i % 3]}-${i}`;
-      d.className = tw;
-      d.dataset.testid = `long-test-identifier-number-${i}`;
-      d.style.cssText = 'position: fixed; left: 20px; width: 600px; height: 60px; padding: 0';
-      d.style.top = `${20 + i * 70}px`;
-      parent.append(d);
-      parent = d;
-    }
-    const short = document.createElement('span');
-    short.className = 'tiny';
-    short.textContent = 'x';
-    short.style.cssText = 'position: fixed; left: 700px; top: 500px;';
-    document.body.append(short);
-  });
-  const heights = new Set();
-  const below = new Set();
-  const sample = async () => {
-    heights.add((await rect('.crumbs')).height);
-    below.add((await rect('.message')).y);
+  const crop = { x: 0, y: 0, width: 200, height: 100 };
+  const withReact = (n, sel, react, extra = {}) => {
+    const s = fakeSnip(n, sel, { screenshot: { crop, truncated: false }, ...extra });
+    s.element.react = react;
+    s.element.rect = { x: 0, y: 0, width: 120, height: 32 };
+    return s;
   };
-  for (let i = 0; i < 6; i++) {
-    await page.mouse.move(40, 30 + i * 70);
-    await wait(60);
-    await sample();
-  }
-  await page.mouse.move(702, 505);
-  await wait(60);
-  await sample();
-  const crumbs = await ui(function () {
-    return [...this.querySelectorAll('.crumbs button')].map((b) => ({ current: b.classList.contains('current'), clipped: b.scrollWidth > b.clientWidth, title: b.title }));
-  });
-  await page.mouse.move(40, 30 + 5 * 70);
-  await wait(60);
-  const deep = await ui(function () {
-    return [...this.querySelectorAll('.crumbs button')].map((b) => ({ current: b.classList.contains('current'), clipped: b.scrollWidth > b.clientWidth, title: b.title, w: b.clientWidth }));
-  });
-  await click('.tray-head button[aria-pressed]');
-  await sample();
-  await click('.tray-head button[aria-pressed]');
-  await page.mouse.move(1000, 880);
-  await wait(60);
-  await sample();
-  assert.equal(heights.size, 1, `crumb row height constant: ${[...heights]}`);
-  assert.equal(below.size, 1, `message box never moves: ${[...below]}`);
-  assert.ok(crumbs.some((c) => c.current && !c.clipped), 'short current crumb fully visible');
-  assert.ok(deep.filter((c) => !c.current).every((c) => c.clipped), 'long ancestors truncate');
-  assert.ok(deep.every((c) => c.title.includes('deeply-nested-container')), 'full descriptor on hover');
-  const cur = deep.find((c) => c.current);
-  assert.ok(cur.w > Math.max(...deep.filter((c) => !c.current).map((c) => c.w)), 'current crumb gets the most room');
-  step('05 crumb row keeps one height; ancestors truncate first');
+  await seed([
+    withReact(1, '.hero-title', { components: ['Hero', 'App'], source: { file: 'src/features/pricing/components/PricingCardFeatureListItemWithAVeryLongName.tsx', line: 142, column: 3 } }),
+    withReact(2, '.card-name', { components: ['PricingCard'] }),
+    { ...fakeSnip(3, '.pricing'), kind: 'region', element: undefined, region: { rect: { x: 10, y: 10, width: 400, height: 100 }, elements: [], elementsTruncated: false }, screenshot: { crop, truncated: false } },
+    withReact(4, '.nope', { components: ['Toast'] }, { page: { ...fakeSnip(0, '').page, url: 'http://localhost:5173/settings' } }),
+  ]);
+  const row = (n, sel) => ui(function (n, sel) { const el = this.querySelector(`.item[data-item="${n}"] ${sel}`); return el ? { text: el.textContent, clipped: el.scrollWidth > el.clientWidth } : null; }, n, sel);
+  assert.equal((await row(1, '.name')).text, 'Hero');
+  assert.ok((await row(1, '.loc .file')).clipped, 'a long file name truncates');
+  assert.ok(!(await row(1, '.loc .ln')).clipped && (await row(1, '.loc .ln')).text === ':142', 'the line number never does');
+  assert.equal((await row(1, '.dims')).text, '120 × 32');
+  assert.match((await row(2, '.sub')).text, /No source line/);
+  assert.equal((await row(3, '.name')).text, 'Region');
+  assert.equal((await row(3, '.sub')).text, '400 × 100', 'a region shows only its size');
+  assert.equal((await row(4, '.where')).text, 'on /settings');
+  assert.equal((await ax('.item[data-item="1"] .loc')).name, 'Copy source path src/features/pricing/components/PricingCardFeatureListItemWithAVeryLongName.tsx:142');
+
+  // The preview waits for intent, sits beside the tray, and lights the snip's badge.
+  const name = await rect('.item[data-item="1"] .name');
+  await page.mouse.move(name.x + 5, name.y + 5, { steps: 2 });
+  await wait(100);
+  assert.ok(!(await ui(function () { return this.querySelector('.peek').classList.contains('show'); })), 'no preview before the intent delay');
+  await wait(300);
+  assert.ok(await ui(function () { return this.querySelector('.peek').classList.contains('show'); }), 'preview shows after the delay');
+  const [peek, tray] = [await rect('.peek'), await rect('.tray')];
+  assert.ok(peek.right <= tray.x || peek.x >= tray.right, `preview beside the tray: ${JSON.stringify({ peek, tray })}`);
+  const row1 = await rect('.item[data-item="1"]');
+  const off = peek.y + peek.height / 2 - (row1.y + row1.height / 2);
+  assert.ok(Math.abs(off) < 2 || (off > 0 && Math.abs(peek.y - 8) < 2), `preview centred on its row (off by ${off})`);
+  assert.ok(await ui(function () { return [...this.querySelectorAll('.badge[data-lit]')].map((b) => b.textContent).join() === '1'; }), 'hovered row lights its badge');
+  const name2 = await rect('.item[data-item="2"] .name');
+  await page.mouse.move(name2.x + 5, name2.y + 5, { steps: 2 });
+  await wait(40);
+  assert.equal(await ui(function () { return this.querySelector('.peek').dataset.item; }), '2', 'once open, the preview switches rows at once');
+
+  // The viewer: modal, focus inside, Pen by default, a stroke is stored, Esc returns focus to the row.
+  await click('.item[data-item="1"] [data-view]');
+  await wait(400);
+  assert.ok(await ui(function () { return !!this.querySelector('.viewer') && this.activeElement === this.querySelector('.vpanel'); }), 'viewer focuses its panel');
+  assert.equal((await ax('.vpanel')).role, 'dialog');
+  assert.equal((await ax('.tools button[aria-label="Pen (P)"]')).pressed, 'true', 'Pen is the default with no marks');
+  const st = await rect('.stage');
+  await page.mouse.move(st.x + st.width / 2 - 60, st.y + st.height / 2);
+  await page.mouse.down();
+  for (let i = 1; i <= 8; i++) await page.mouse.move(st.x + st.width / 2 - 60 + i * 15, st.y + st.height / 2 + (i % 2) * 8);
+  await page.mouse.up();
+  await page.keyboard.press('b');
+  assert.equal((await ax('.tools button[aria-label="Box (B)"]')).pressed, 'true', 'B picks the box tool');
+  for (let i = 0; i < 12; i++) await page.keyboard.press('Tab');
+  assert.ok(await ui(function () { return this.querySelector('.viewer').contains(this.activeElement); }), 'Tab stays inside the viewer');
+  await page.keyboard.press('Escape');
+  await wait(600);
+  assert.ok(!(await ui(function () { return !!this.querySelector('.viewer'); })), 'Esc closes the viewer');
+  assert.equal(await ui(function () { return this.activeElement?.dataset.view; }), '1', 'focus returns to the row');
+  const ink = (await storedBatch()).snips.find((x) => x.n === 1).ink;
+  assert.equal(ink.length, 1, 'the stroke is stored');
+  assert.equal(ink[0].t, 'pen');
+  assert.ok(ink[0].pts.every(([x, y]) => x >= 0 && x <= 200 && y >= 0 && y <= 100), `marks are in crop coordinates: ${JSON.stringify(ink[0].pts)}`);
+  assert.ok(await ui(function () { return !!this.querySelector('.item[data-item="1"] .marked'); }), 'the row shows it is marked up');
+  await page.mouse.move(VP.width - 5, VP.height - 5);
+  await ui(function () { this.activeElement?.blur(); });
+  step('05 ledger rows, intent-delayed preview, mark-up viewer');
 }
 
 // ---------- 06 contrast ----------
@@ -369,10 +398,9 @@ await seed([]);
     badge: await colours('.badge'),
     'hover label': await colours('.hover-label'),
     send: await colours('.foot .primary'),
-    hint: await colours('.hint', '.tray'),
-    'snip number': await colours('.item-n', '.tray'),
-    'current crumb': await colours('.crumbs .current', '.tray'),
-    placeholder: await colours('.item textarea', '.item textarea', '::placeholder'),
+    'row number': await colours('.item .tn'),
+    'source line': await colours('.item .sub', '.tray'),
+    placeholder: await colours('.item textarea', '.tray', '::placeholder'),
   };
   for (const [name, { fg, bg }] of Object.entries(checks)) {
     const c = contrast(fg, bg);
@@ -381,17 +409,18 @@ await seed([]);
   await seed([]);
   const empty = await colours('.empty', '.tray');
   assert.ok(contrast(empty.fg, empty.bg) >= 4.5, 'empty state contrast');
-  const mark = await ui(function () { return getComputedStyle(this.querySelector('.hover')).outlineColor; });
-  assert.equal(mark, 'rgb(255, 90, 31)', 'hover outline keeps brand orange');
+  const mark = await ui(function () { return getComputedStyle(this.querySelector('.hover')).boxShadow; });
+  assert.match(mark, /rgb\(214, 59, 0\)/, 'hover ring uses the accent');
   step('06 text contrast ≥ 4.5:1');
 }
 
 // ---------- 07 marks loop ----------
 {
-  await page.evaluate(() => document.querySelectorAll('[id^="deeply-nested"], .tiny').forEach((e) => e.remove()));
   await page.mouse.move(VP.width - 5, VP.height - 5);
   await seed(snips(20));
   await wait(200);
+  // Test 04 armed "Clear all?"; its 3s timer disarming it isn't an idle frame.
+  while (await ui(function () { return !!this.querySelector('[data-armed]'); })) await wait(100);
   const idle = await ui(function () {
     return new Promise((resolve) => {
       const layer = this.querySelector('.layer');
@@ -506,8 +535,8 @@ await seed([]);
   // A real snip, then the note box.
   await page.locator('.card-featured .card-cta').click();
   await wait(700);
-  const head = await ui(function () { return this.querySelector('.note-head').textContent; });
-  assert.match(head, /Enter save · Esc discard/);
+  const hints = await ui(function () { return this.querySelector('.note-foot').textContent; });
+  assert.match(hints, /Save.*New line.*Discard/);
   assert.equal((await ax('.note textarea')).name, 'Note for #1');
   await page.keyboard.type('CTA is taller');
   await page.keyboard.press('Enter');
@@ -524,7 +553,7 @@ await seed([]);
   assert.equal((await ax('.toast[role="status"]')).role, 'status');
   assert.equal(await ui(function () { return getComputedStyle(this.querySelector('[role=status]')).opacity; }), '1');
   assert.equal((await rect('.foot .primary')).width, sendW, 'Send ↔ Send again keeps width');
-  assert.equal((await ax('.foot .primary')).name, 'Send again');
+  assert.equal((await ax('.foot .primary')).name, 'Copy again');
 
   await page.keyboard.down(' ');
   await wait(80);
@@ -536,16 +565,17 @@ await seed([]);
 
   await click('.foot button:not(.primary)');
   assert.equal((await ax('.foot button:not(.primary)')).name, 'Clear all?');
-  assert.equal((await rect('.foot button:not(.primary)')).width, newW, 'New batch ↔ Clear all? keeps width');
+  assert.equal((await rect('.foot button:not(.primary)')).width, newW, 'Clear ↔ Clear all? keeps width');
   assert.equal((await rect('.foot .primary')).width, sendW, 'neighbour does not shift');
   await wait(3200);
   assert.equal(await ui(function () { return getComputedStyle(this.querySelector('[role=status]')).opacity; }), '0', 'toast hides after 3s');
 
   // Esc in fields blurs and saves.
   await click('.message');
-  const ring = await ui(function () { return getComputedStyle(this.querySelector('.message')).outlineStyle; });
-  assert.equal(ring, 'solid', 'text fields show a focus ring');
-  assert.equal((await ax('.message')).name, 'Message for the whole batch');
+  await wait(200); // the ring transitions in
+  const ring = await ui(function () { return getComputedStyle(this.querySelector('.message')).boxShadow; });
+  assert.match(ring, /3\.5px/, 'text fields show a focus ring');
+  assert.equal((await ax('.message')).name, 'Context for the whole batch');
   await page.keyboard.type('whole batch msg');
   await page.keyboard.press('Escape');
   await wait(300);
@@ -578,6 +608,106 @@ await seed([]);
     assert.ok(r.x >= 0 && r.y >= 0 && r.right <= VP.width && r.bottom <= VP.height, `hover label inside viewport: ${JSON.stringify(r)}`);
   }
   step('08 toasts are always-rendered status/alert regions; 09 polish');
+}
+
+// ---------- 11 a new snip leaves the tray and its rows alone ----------
+{
+  await page.keyboard.press('Escape');
+  await seed(snips(2));
+  await click('.pill .expand');
+  await wait(400);
+  await ui(function () {
+    const t = this.querySelector('.tray');
+    t.e2eEntrances = 0;
+    for (const box of [t, this.querySelector('.pill')]) box.addEventListener('animationstart', (e) => e.target === box && t.e2eEntrances++);
+    for (const r of this.querySelectorAll('.item')) r.e2eOld = true;
+    t.e2eBlinked = false;
+    const watch = () => {
+      if (getComputedStyle(t).visibility !== 'visible') t.e2eBlinked = true;
+      if (!t.e2eStop) requestAnimationFrame(watch);
+    };
+    watch();
+  });
+  await page.locator('.hero-title').click();
+  await wait(700);
+  await page.keyboard.press('Enter');
+  await wait(600);
+  const after = await ui(function () {
+    const t = this.querySelector('.tray');
+    t.e2eStop = true;
+    return { entrances: t.e2eEntrances, idle: !t.classList.contains('enter') && t.getAnimations().length === 0, blinked: t.e2eBlinked, rows: [...this.querySelectorAll('.item')].map((r) => !!r.e2eOld) };
+  });
+  assert.equal(after.entrances, 0, 'the tray entrance does not replay');
+  assert.ok(after.idle, 'the tray carries no lingering animation that a display toggle could restart');
+  // Whatever display:nones the overlay for a frame (a top-layer re-raise, a page script) must not replay it either.
+  const replays = await ui(async function () {
+    const t = this.querySelector('.tray');
+    t.e2eEntrances = 0;
+    this.host.hidePopover();
+    getComputedStyle(t).display;
+    await new Promise(requestAnimationFrame);
+    this.host.showPopover();
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    return t.e2eEntrances;
+  });
+  assert.equal(replays, 0, 'hiding and re-showing the overlay does not replay the tray entrance');
+  assert.ok(!after.blinked, 'the tray stays visible while a snip away from it is captured');
+  assert.deepEqual(after.rows, [true, true, false], 'existing rows are kept, only the new one is added');
+
+  // A region right beside the tray would catch it in the crop: then it does hide.
+  await ui(function () {
+    const t = this.querySelector('.tray');
+    t.e2eBlinked = false;
+    t.e2eStop = false;
+    const watch = () => {
+      if (getComputedStyle(t).visibility !== 'visible') t.e2eBlinked = true;
+      if (!t.e2eStop) requestAnimationFrame(watch);
+    };
+    watch();
+  });
+  const tr = await rect('.tray');
+  await page.mouse.move(tr.x - 70, tr.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(tr.x - 20, tr.y + 90, { steps: 4 });
+  await page.mouse.up();
+  await wait(700);
+  assert.ok(await ui(function () { const t = this.querySelector('.tray'); t.e2eStop = true; return t.e2eBlinked; }), 'the tray hides when it would be in the shot');
+  await page.keyboard.press('Escape');
+  step('11 a new snip leaves the tray and its existing rows alone');
+}
+
+// ---------- 10 presses on the tray never reach the page ----------
+{
+  await seed(snips(3));
+  await wait(400);
+  // A page with an open menu: it closes on any press outside it and on focus leaving its input.
+  await page.evaluate(() => {
+    const input = document.createElement('input');
+    input.className = 'e2e-menu-input';
+    input.style.cssText = 'position: fixed; left: 20px; top: 300px;';
+    document.body.append(input);
+    input.focus();
+    window.__seen = [];
+    for (const t of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) {
+      document.addEventListener(t, (e) => window.__seen.push(`document capture ${e.type}`), true);
+      document.addEventListener(t, (e) => window.__seen.push(`document ${e.type}`));
+      window.addEventListener(t, (e) => window.__seen.push(`window ${e.type}`));
+    }
+    input.addEventListener('blur', () => window.__seen.push('input blur'));
+  });
+  for (const label of ['Pause picking', 'Resume picking', 'Pause picking']) await click(`button[aria-label="${label}"]`);
+  assert.equal((await ax('.tray-head button[aria-pressed]')).pressed, 'true', 'the pause button still works');
+  const head = await rect('.tray-head');
+  await page.mouse.move(head.x + 120, head.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(head.x + 60, head.y + 60, { steps: 4 });
+  await page.mouse.up();
+  assert.ok(Math.abs((await rect('.tray-head')).x - head.x) > 30, 'the tray still drags');
+  assert.deepEqual(await page.evaluate(() => window.__seen), [], 'the page saw none of it');
+  assert.ok(await page.evaluate(() => document.activeElement?.className === 'e2e-menu-input'), 'the page keeps its focus');
+  await click('button[aria-label="Resume picking"]');
+  step('10 presses on the tray never reach the page or take its focus');
 }
 
 await ctx.close();

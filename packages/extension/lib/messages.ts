@@ -1,5 +1,5 @@
 import { browser, type Browser } from 'wxt/browser';
-import type { Batch, ElementCapture, RawFrame, Rect, Snip, SourceLocation } from '@pinpoint/shared';
+import type { Batch, ElementCapture, InkMark, RawFrame, Rect, Snip, SourceLocation } from '@pinpoint/shared';
 
 /** One place in code that may have produced an element, nearest first. */
 export interface SourceCandidate {
@@ -47,6 +47,9 @@ export type ToBackground =
   | { t: 'capture'; req: CaptureRequest }
   | { t: 'snip:add'; snip: SnipDraft; png: string; thumb: string; fibers: (FiberInfo | undefined)[] }
   | { t: 'snip:note'; id: string; note: string }
+  | { t: 'snip:ink'; id: string; ink: InkMark[] }
+  /** The full-size screenshot as base64 PNG, for the viewer. */
+  | { t: 'snip:image'; id: string }
   | { t: 'snip:delete'; id: string }
   | { t: 'batch:message'; message: string }
   | { t: 'batch:new' }

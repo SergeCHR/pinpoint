@@ -99,6 +99,16 @@ export const PageInfo = v.object({
 });
 export type PageInfo = v.InferOutput<typeof PageInfo>;
 
+/** A mark the user drew over the screenshot, in CSS px from the crop's top-left corner. */
+export const InkMark = v.variant('t', [
+  v.object({ t: v.literal('pen'), pts: v.array(v.tuple([v.number(), v.number()])) }),
+  v.object({ t: v.literal('box'), x: v.number(), y: v.number(), w: v.number(), h: v.number() }),
+]);
+export type InkMark = v.InferOutput<typeof InkMark>;
+
+/** The daemon draws a snip's marks into this file next to the original PNG. */
+export const markedImagePath = (path: string) => path.replace(/\.png$/, '') + '.marked.png';
+
 export const Snip = v.object({
   v: v.literal(SCHEMA_VERSION),
   id: v.string(),
@@ -118,6 +128,7 @@ export const Snip = v.object({
     /** Absolute path of the PNG, set once the daemon has stored it. */
     path: v.optional(v.string()),
   }),
+  ink: v.optional(v.array(InkMark)),
 });
 export type Snip = v.InferOutput<typeof Snip>;
 
