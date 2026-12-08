@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: ['**'] # not tags: the release workflow runs these tests itself
+    branches: [main] # PRs are covered by pull_request; tags by the release workflow, which calls this one
   pull_request:
   workflow_call:
 
