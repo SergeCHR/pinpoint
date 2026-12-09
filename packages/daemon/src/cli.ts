@@ -89,14 +89,10 @@ switch (cmd) {
     break;
   }
   case 'setup': {
-    const ctx = await systemContext();
-    try {
-      const p = port(args);
-      const opts = { yes: args.includes('--yes') || args.includes('-y'), dryRun: args.includes('--dry-run'), service: args.includes('--service') };
-      await setup(ctx, serverSpec(p), opts, [serviceStep(p, ctx.print)]);
-    } finally {
-      ctx.close();
-    }
+    const ctx = systemContext();
+    const p = port(args);
+    const opts = { yes: args.includes('--yes') || args.includes('-y'), dryRun: args.includes('--dry-run'), service: args.includes('--service') };
+    await setup(ctx, serverSpec(p), opts, [serviceStep(p, ctx.print)]);
     break;
   }
   case 'mcp-config': {

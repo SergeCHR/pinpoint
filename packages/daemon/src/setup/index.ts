@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
+import { isatty } from 'node:tty';
 import { EXTENSION_ZIP_URL, INSTALL_URL } from '@pinpoint/shared';
 import { currentHost, type Host, pathFor } from '../paths';
 import { claudeCommands, claudeStatus } from './claude';
@@ -133,7 +134,7 @@ export async function runSteps(ctx: SetupContext, steps: Step[], { yes, dryRun, 
       ctx.print('  Skipped (optional; add --service to accept it with --yes).');
       continue;
     }
-    if (!accepted && !(await ctx.confirm('  Apply this change? [y/N] '))) {
+    if (!accepted && !(await ctx.confirm('  Apply this change? [y/N]'))) {
       ctx.print('  Skipped.');
       continue;
     }
@@ -164,22 +165,8 @@ Next:
      "call pinpoint's get_latest_batch".`);
 }
 
-/** The real machine: PATH lookups, spawned commands, and prompts on the terminal even when stdin is piped. */
-export async function systemContext(): Promise<SetupContext & { close(): void }> {
-  const { createInterface } = await import('node:readline/promises');
-  const { createReadStream } = await import('node:fs');
-  let input: NodeJS.ReadableStream | undefined = process.stdin.isTTY ? process.stdin : undefined;
-  if (!input && process.platform !== 'win32') {
-    // `curl … | sh` leaves stdin as the script; the terminal is still there.
-    try {
-      const tty = createReadStream('/dev/tty');
-      await new Promise((resolve, reject) => tty.once('open', resolve).once('error', reject));
-      input = tty;
-    } catch {
-      // no controlling terminal
-    }
-  }
-  const rl = input ? createInterface({ input, output: process.stdout }) : undefined;
+/** The real machine: PATH lookups, spawned commands, and prompts on the terminal (install.sh points stdin at it). */
+export function systemContext(): SetupContext {
   return {
     ...currentHost(),
     which: (cmd) => Bun.which(cmd),
@@ -188,16 +175,18 @@ export async function systemContext(): Promise<SetupContext & { close(): void }>
       return { code: r.status ?? 1, output: `${r.stdout ?? ''}${r.stderr ?? ''}${r.error?.message ?? ''}` };
     },
     async confirm(question) {
-      if (!rl) {
-        console.log(`${question}(no terminal to ask on: skipped; rerun with --yes to accept)`);
+      // isatty(0) checks the fd without creating process.stdin's stream, which prompt() doesn't need.
+      if (!isatty(0)) {
+        console.log(`${question} (no terminal to ask on: skipped; rerun with --yes to accept)`);
         return false;
       }
-      return /^y(es)?$/i.test((await rl.question(question)).trim());
+      // Bun's prompt() reads stdin with blocking reads and leaves the terminal in its normal mode, so typing
+      // echoes and Ctrl+C ends setup. readline instead waits on the event loop, which can't watch macOS's
+      // /dev/tty (oven-sh/bun#24158), so the prompt froze there with every key ignored, Ctrl+C included.
+      const answer = prompt(question);
+      if (answer === null) console.log(); // Ctrl+D: end the prompt's line
+      return /^y(es)?$/i.test((answer ?? '').trim());
     },
     print: (line = '') => console.log(line),
-    close() {
-      rl?.close();
-      if (input !== process.stdin) (input as { destroy?: () => void } | undefined)?.destroy?.();
-    },
   };
 }
