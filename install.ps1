@@ -1,7 +1,7 @@
 # Installs the pinpoint CLI on Windows, then runs `pinpoint setup`. In PowerShell:
 #   irm https://raw.githubusercontent.com/SergeCHR/pinpoint/main/install.ps1 | iex
 #
-# $env:PINPOINT_VERSION      a release to install, e.g. 0.2.0 (default: the latest)
+# $env:PINPOINT_VERSION      a release to install, e.g. 0.1.0 (default: the latest)
 # $env:PINPOINT_BASE_URL     where to download the binary and SHA256SUMS from instead of the GitHub release: a URL or a folder
 # $env:PINPOINT_INSTALL_DIR  where to put pinpoint.exe (default: %LOCALAPPDATA%\pinpoint\bin)
 # $env:PINPOINT_SKIP_SETUP   set to 1 to only install the binary

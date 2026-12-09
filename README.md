@@ -27,7 +27,7 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/SergeCHR/pinpoint/main/install.ps1 | iex
 ```
 
-This downloads the binary for your system from the latest release, checks it against `SHA256SUMS`, puts it in `~/.local/bin` (Windows: `%LOCALAPPDATA%\pinpoint\bin`, added to your PATH), and runs `pinpoint setup`. Set `PINPOINT_VERSION=0.2.0` to install a particular release.
+This downloads the binary for your system from the latest release, checks it against `SHA256SUMS`, puts it in `~/.local/bin` (Windows: `%LOCALAPPDATA%\pinpoint\bin`, added to your PATH), and runs `pinpoint setup`. Set `PINPOINT_VERSION=0.1.0` to install a particular release.
 
 `setup` finds Claude Code, Codex and Cursor, shows exactly what it will change for each, and asks first (`--yes` accepts all, `--dry-run` only shows; pass them as `| sh -s -- --yes`). It registers `pinpoint mcp`, which speaks MCP over stdio: it uses the daemon if one is running, and otherwise starts one in the background that keeps running after the agent exits (its output goes to `daemon.log` in the data folder). Running it again is safe; it only updates entries that are out of date. To register by hand, `pinpoint mcp-config` prints the entry for each agent, plus the HTTP form for a daemon you keep running yourself:
 
