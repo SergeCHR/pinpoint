@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/SergeCHR/pinpoint/main/install.sh | sh
 # Arguments after `sh -s --` go to setup, e.g. `| sh -s -- --yes`.
 #
-# PINPOINT_VERSION      a release to install, e.g. 0.2.0 (default: the latest)
+# PINPOINT_VERSION      a release to install, e.g. 0.1.0 (default: the latest)
 # PINPOINT_BASE_URL     where to download the binaries and SHA256SUMS from, instead of the GitHub release
 # PINPOINT_INSTALL_DIR  where to put `pinpoint` (default: ~/.local/bin)
 # PINPOINT_SKIP_SETUP   set to 1 to only install the binary
