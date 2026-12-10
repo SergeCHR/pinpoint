@@ -114,10 +114,30 @@ Snips are stored in `batches/<id>/` inside the data folder and deleted after 14 
 
 ## Development
 
-To run from a clone instead (needs Bun ≥ 1.4):
+Needs Bun ≥ 1.4.
 
 ```sh
 bun install
+bun run dev
+```
+
+`dev` runs everything from source in one terminal, each line prefixed with where it came from:
+
+- **daemon**: on port `7318`, with data in `.dev-data/`, restarted when its code changes. An installed pinpoint keeps its own daemon on `7317`, so both can run at once. Set `PINPOINT_DEV_PORT` to use another port.
+- **ext**: the extension in WXT dev mode, built into `packages/extension/.output/chrome-mv3-dev` and pointed at the dev daemon. Load that folder once with **Load unpacked**. After that, it rebuilds and reloads itself when you save. It shows up as **pinpoint (dev)**. Turn off the installed extension while you work, so that only one of them reacts on the page.
+- **play**: the playground on http://localhost:5173.
+
+To see what the extension is doing: on `chrome://extensions`, click **service worker** under pinpoint (dev) to see the background's console. The overlay and the fiber reader log to the page's own DevTools console. When the extension reloads, reload the page too, because the old overlay is cut off from the new extension.
+
+To point an agent at the dev daemon instead of the installed one:
+
+```sh
+claude mcp add --transport http pinpoint-dev http://127.0.0.1:7318/mcp
+```
+
+To use a source checkout as your everyday pinpoint instead, without the dev servers:
+
+```sh
 bun run build:ext                                  # → packages/extension/.output/chrome-mv3, load it unpacked
 bun packages/daemon/src/cli.ts setup               # registers `bun …/cli.ts mcp` with your agents
 ```
