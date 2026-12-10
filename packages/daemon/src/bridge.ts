@@ -1,5 +1,5 @@
 import type { ServerWebSocket } from 'bun';
-import type { DaemonRequestBody, Reply } from '@pinpoint/shared';
+import type { DaemonEvent, DaemonRequestBody, Reply } from '@pinpoint/shared';
 
 const TIMEOUT_MS = 15_000;
 
@@ -31,6 +31,11 @@ export class Bridge {
 
   get connected() {
     return this.socket !== undefined;
+  }
+
+  /** A one-way message; dropped when the extension isn't connected, since it asks for the state on connect. */
+  notify(event: DaemonEvent) {
+    this.socket?.send(JSON.stringify(event));
   }
 
   request(body: DaemonRequestBody): Promise<unknown> {

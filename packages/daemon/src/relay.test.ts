@@ -156,6 +156,48 @@ describe('pinpoint mcp', () => {
   );
 
   test(
+    'a cancelled wait_for_batch ends in the daemon, and closing stdin ends one without waiting it out',
+    async () => {
+      const { port, data } = await env();
+      const r = launch(port, data);
+      await handshake(r);
+      daemons.add((await health(port)).pid);
+
+      const watching = async () => {
+        const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { origin: 'chrome-extension://abc' } } as never);
+        await new Promise((ok) => (ws.onopen = ok));
+        const reply = new Promise<any>(
+          (ok) =>
+            (ws.onmessage = (e) => {
+              const msg = JSON.parse(String(e.data));
+              if (msg.rid === 'h') ok(msg);
+            }),
+        );
+        ws.send(JSON.stringify({ t: 'hello', rid: 'h', version: '0' }));
+        const { result } = await reply;
+        ws.close();
+        return result.watching as boolean;
+      };
+
+      r.send({ id: 5, method: 'tools/call', params: { name: 'wait_for_batch', arguments: { timeout_seconds: 60 } } });
+      for (let i = 0; i < 50 && !(await watching()); i++) await Bun.sleep(20);
+      expect(await watching()).toBe(true);
+      r.send({ method: 'notifications/cancelled', params: { requestId: 5 } });
+      // No reply comes for the cancelled call: the next line out answers the next request.
+      expect((await r.request(6, 'tools/list')).id).toBe(6);
+      for (let i = 0; i < 50 && (await watching()); i++) await Bun.sleep(20);
+      expect(await watching()).toBe(false);
+
+      r.send({ id: 7, method: 'tools/call', params: { name: 'wait_for_batch', arguments: { timeout_seconds: 60 } } });
+      await Bun.sleep(100);
+      const started = Date.now();
+      expect((await r.close()).code).toBe(0);
+      expect(Date.now() - started).toBeLessThan(5_000);
+    },
+    30_000,
+  );
+
+  test(
     'a port held by something else is a clear error, not a hang',
     async () => {
       const { data } = await env();

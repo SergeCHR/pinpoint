@@ -41,7 +41,7 @@ export class Store {
     const dir = this.batchDir(batch.id);
     await mkdir(dir, { recursive: true });
     await writeFile(join(dir, 'batch.json'), JSON.stringify(batch, null, 2));
-    await writeFile(join(this.root, 'current.json'), JSON.stringify({ batchId: batch.id }));
+    await this.setCurrent(batch.id);
     for (const snip of batch.snips) await this.drawMarks(batch.id, snip);
   }
 
@@ -103,27 +103,24 @@ export class Store {
     if (!batch) throw new Error(`unknown batch ${batchId}`);
     batch.sentAt = new Date().toISOString();
     await this.saveBatch(batch);
-    await writeFile(join(this.root, 'latest.json'), JSON.stringify({ batchId }));
   }
 
-  private async pointer(name: 'latest' | 'current'): Promise<string | undefined> {
+  /** Points `latest()` at the batch in the tray, even an empty one that has no folder yet. */
+  async setCurrent(batchId: string) {
+    await writeFile(join(this.root, 'current.json'), JSON.stringify({ batchId: checkId(batchId) }));
+  }
+
+  /** The batch in the user's tray, whether or not they've sent it; undefined while the tray is empty. */
+  async latest(): Promise<{ batch: Batch; sent: boolean } | undefined> {
+    let currentId: string | undefined;
     try {
-      return JSON.parse(await readFile(join(this.root, `${name}.json`), 'utf8')).batchId;
+      currentId = JSON.parse(await readFile(join(this.root, 'current.json'), 'utf8')).batchId;
     } catch {
       return undefined;
     }
-  }
-
-  /**
-   * The batch the user last sent; falls back to the one being edited when nothing was sent yet.
-   */
-  async latest(): Promise<{ batch: Batch; sent: boolean } | undefined> {
-    const sentId = await this.pointer('latest');
-    const sent = sentId ? await this.loadBatch(sentId) : undefined;
-    if (sent) return { batch: sent, sent: true };
-    const currentId = await this.pointer('current');
-    const current = currentId ? await this.loadBatch(currentId) : undefined;
-    return current ? { batch: current, sent: false } : undefined;
+    const batch = currentId ? await this.loadBatch(currentId) : undefined;
+    if (!batch || (!batch.snips.length && !batch.message.trim())) return undefined;
+    return { batch, sent: Boolean(batch.sentAt) };
   }
 
   async prune(now = Date.now()) {

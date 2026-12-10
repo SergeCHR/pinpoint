@@ -134,13 +134,30 @@ async function deactivate(tabId: number) {
 
 // ---------- daemon ----------
 
-const daemon = new DaemonClient(handleDaemon, (connected) => {
-  if (connected) {
-    void daemon.request({ t: 'hello', version: browser.runtime.getManifest().version }).catch(() => {});
-    void flush();
-  }
-  void broadcast();
-});
+/** Whether an agent is watching for sends, as the daemon last said. */
+let watching = false;
+
+const daemon = new DaemonClient(
+  handleDaemon,
+  (connected) => {
+    watching = false;
+    if (connected) {
+      void daemon
+        .request<{ watching?: boolean }>({ t: 'hello', version: browser.runtime.getManifest().version })
+        .then((r) => {
+          watching = Boolean(r.watching);
+          void broadcast();
+        })
+        .catch(() => {});
+      void flush();
+    }
+    void broadcast();
+  },
+  (event) => {
+    watching = event.watching;
+    void broadcast();
+  },
+);
 
 async function uiState(): Promise<UiState> {
   const batch = await loadBatch();
@@ -151,7 +168,7 @@ async function uiState(): Promise<UiState> {
     const t = stored[`thumb:${s.id}`];
     if (typeof t === 'string') thumbs[s.id] = t;
   }
-  return { batch, thumbs, daemon: daemon.connected };
+  return { batch, thumbs, daemon: daemon.connected, watching: daemon.connected && watching };
 }
 
 async function broadcast() {
@@ -359,12 +376,12 @@ async function sendBatch(): Promise<SendResult> {
   if (!batch.snips.length) return { markdown: '', error: 'Nothing to send yet: snip an element first.' };
   const stored = batch.snips.every((s) => s.screenshot.path);
   if (daemon.connected && stored) {
-    await daemon.request({ t: 'batch:send', batchId: batch.id });
+    const { toAgent } = await daemon.request<{ toAgent?: boolean }>({ t: 'batch:send', batchId: batch.id });
     await mutate((b) => {
       b.sentAt = new Date().toISOString();
     });
     void broadcast();
-    return { markdown: renderBatch(batch) };
+    return { markdown: renderBatch(batch), toAgent };
   }
   if (batch.snips.length === 1) {
     const only = batch.snips[0]!;

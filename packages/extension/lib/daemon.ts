@@ -1,5 +1,5 @@
 import * as v from 'valibot';
-import { DaemonRequest, DEFAULT_PORT, type ExtRequestBody, Reply } from '@pinpoint/shared';
+import { DaemonEvent, DaemonRequest, DEFAULT_PORT, type ExtRequestBody, Reply } from '@pinpoint/shared';
 
 const URL_WS = `ws://127.0.0.1:${DEFAULT_PORT}/ws`;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -23,6 +23,7 @@ export class DaemonClient {
   constructor(
     private handle: Handler,
     private onStatus: (connected: boolean) => void,
+    private onEvent: (event: DaemonEvent) => void,
   ) {}
 
   get connected() {
@@ -78,6 +79,8 @@ export class DaemonClient {
       else p.reject(new Error(reply.output.error));
       return;
     }
+    const event = v.safeParse(DaemonEvent, raw);
+    if (event.success) return this.onEvent(event.output);
     const req = v.safeParse(DaemonRequest, raw);
     if (!req.success) return;
     const { rid } = req.output;

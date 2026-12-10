@@ -161,8 +161,8 @@ Next:
   1. Install the browser extension: download ${EXTENSION_ZIP_URL}, unzip it,
      open chrome://extensions, turn on Developer mode, choose Load unpacked and pick the folder.
      (A Chrome Web Store listing is planned.) More at ${INSTALL_URL}
-  2. Restart your agent, snip something on a page, press Send, and ask the agent to
-     "call pinpoint's get_latest_batch".`);
+  2. Restart your agent and ask it to "watch pinpoint" (in Claude Code: /mcp__pinpoint__watch).
+     Snip something on a page and press Send: the agent picks it up. Or press Copy and paste.`);
 }
 
 /** The real machine: PATH lookups, spawned commands, and prompts on the terminal (install.sh points stdin at it). */

@@ -16,6 +16,7 @@ const SHAPES = {
     ['stroke', 'rect', { x: 5.5, y: 5.5, width: 8, height: 8, rx: 1.75 }, 1.5],
     ['stroke', 'path', { d: 'M3.25 10.5a1.25 1.25 0 0 1-1-1.25v-6a1.25 1.25 0 0 1 1.25-1.25h6a1.25 1.25 0 0 1 1.25 1' }, 1.5],
   ],
+  send: [['stroke', 'path', { d: 'M8 12.75v-9.5M4.25 7 8 3.25 11.75 7' }, 1.6]],
   close: [['stroke', 'path', { d: 'M4 4l8 8M12 4l-8 8' }]],
   zoom: [
     ['stroke', 'circle', { cx: 7, cy: 7, r: 4.25 }, 1.5],

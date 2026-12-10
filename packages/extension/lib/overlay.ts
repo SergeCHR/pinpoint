@@ -153,7 +153,9 @@ export class Overlay {
   private pill = h('div', { class: 'pill glass' });
   private pillN = h('span', { class: 'n', ariaHidden: 'true' });
   private pillPause = h('button', { class: 'icon' });
-  private pillCopy = h('button', { class: 'icon', title: 'Copy the batch as markdown', ariaLabel: 'Copy the batch' }, icon('copy'));
+  private pillCopy = h('button', { class: 'icon' });
+  private copyIcon = icon('copy');
+  private sendIcon = icon('send');
   private expandBtn = h('button', { class: 'expand icon', title: 'Expand' }, icon('expand'));
   private noteBox = h('div', { class: 'note glass' });
   private noteText = h('textarea', { placeholder: 'What feels off?' });
@@ -195,7 +197,7 @@ export class Overlay {
   private subEl = h('span');
   /** Two fixed lines under the buttons: the daemon's status when it's down, a hint otherwise. Same height either way, so nothing moves. */
   private daemonNote = h('div', { class: 'daemon-note', ariaLive: 'polite' });
-  private daemonOffline: boolean | undefined;
+  private daemonMode: 'offline' | 'watching' | 'idle' | undefined;
   private retryTimer = 0;
   private pauseBtn = h('button', { class: 'icon' });
   private collapseBtn = h('button', { class: 'icon', title: 'Collapse', ariaLabel: 'Collapse' }, icon('collapse'));
@@ -206,7 +208,7 @@ export class Overlay {
   private messageEl = h('textarea', { class: 'message', rows: 1, placeholder: 'Context for the whole batch', ariaLabel: 'Context for the whole batch' });
   private listEl = h('div', { class: 'list' });
   private newBtn = h('button', { class: 'btn ghost', title: 'Remove every snip and start over' });
-  private sendBtn = h('button', { class: 'btn primary', title: 'Copy the batch as markdown; your agent can also fetch it with get_latest_batch' });
+  private sendBtn = h('button', { class: 'btn primary' });
   private listKey = '';
   /** The page's top-layer elements we last raised ourselves above. */
   private below = new Set<Element>();
@@ -777,13 +779,18 @@ export class Overlay {
     this.positionTray();
   }
 
-  private renderDaemon(offline: boolean) {
+  private renderDaemon(offline: boolean, watching: boolean) {
     this.syncRetry(offline);
-    if (this.daemonOffline === offline) return;
-    this.daemonOffline = offline;
+    const mode = offline ? 'offline' : watching ? 'watching' : 'idle';
+    if (this.daemonMode === mode) return;
+    this.daemonMode = mode;
     this.daemonNote.classList.toggle('offline', offline);
-    if (!offline) {
-      this.daemonNote.replaceChildren('Paste the copy into your agent, or it can fetch the batch with ', h('code', { textContent: 'get_latest_batch' }), '.');
+    if (mode === 'watching') {
+      this.daemonNote.replaceChildren(h('b', { textContent: 'Your agent is watching.' }), ' Send hands it the batch, and copies it too.');
+      return;
+    }
+    if (mode === 'idle') {
+      this.daemonNote.replaceChildren('Paste into your agent, or ask it to ', h('code', { textContent: 'watch pinpoint' }), ' so Send goes straight to it.');
       return;
     }
     const help = h('button', { class: 'link', textContent: 'see setup', title: 'Open the install instructions in a new tab' });
@@ -824,7 +831,8 @@ export class Overlay {
     const offline = s ? !s.daemon : false;
     update(this.subEl, 'textContent', this.paused ? 'Paused. The page works normally.' : 'Picking');
     this.liveDot.classList.toggle('off', this.paused);
-    this.renderDaemon(offline);
+    const watching = Boolean(s?.watching);
+    this.renderDaemon(offline, watching);
     update(this.pauseBtn, 'ariaPressed', String(this.paused));
     update(this.pauseBtn, 'ariaLabel', this.paused ? 'Resume picking' : 'Pause picking');
     update(this.pauseBtn, 'title', this.paused ? 'Resume picking' : 'Pause picking (or hold Space)');
@@ -836,6 +844,10 @@ export class Overlay {
     const pillPauseIcon = this.paused ? this.pillPlayIcon : this.pillPauseIcon;
     if (this.pillPause.firstChild !== pillPauseIcon) this.pillPause.replaceChildren(pillPauseIcon);
     update(this.pillCopy, 'disabled', !snips.length);
+    update(this.pillCopy, 'title', watching ? 'Send the batch to your agent (also copies it)' : 'Copy the batch as markdown');
+    update(this.pillCopy, 'ariaLabel', watching ? 'Send the batch to your agent' : 'Copy the batch');
+    const pillCopyIcon = watching ? this.sendIcon : this.copyIcon;
+    if (this.pillCopy.firstChild !== pillCopyIcon) this.pillCopy.replaceChildren(pillCopyIcon);
     this.pill.classList.toggle('paused', this.paused);
     this.pill.classList.toggle('empty', !snips.length);
     update(this.pillN, 'textContent', String(snips.length));
@@ -843,7 +855,9 @@ export class Overlay {
     update(this.expandBtn, 'ariaLabel', `Expand pinpoint, ${count}${this.paused ? ', paused' : ''}${offline ? ', daemon not running' : ''}`);
     update(this.expandBtn, 'title', offline ? 'Expand. The pinpoint daemon is not running; the tray says how to start it.' : 'Expand');
     this.expandBtn.classList.toggle('offline', offline);
-    update(this.sendBtn, 'textContent', s?.batch.sentAt ? 'Copy again' : snips.length ? `Copy ${count}` : 'Copy');
+    const verb = watching ? 'Send' : 'Copy';
+    update(this.sendBtn, 'textContent', s?.batch.sentAt ? `${verb} again` : snips.length ? `${verb} ${count}` : verb);
+    update(this.sendBtn, 'title', watching ? 'Hand the batch to your watching agent; it is copied as markdown too' : 'Copy the batch as markdown to paste into your agent');
     update(this.sendBtn, 'disabled', !snips.length);
     update(this.newBtn, 'hidden', !snips.length);
     if (s && this.root.activeElement !== this.messageEl) update(this.messageEl, 'value', s.batch.message);
@@ -1102,9 +1116,12 @@ export class Overlay {
         ]);
         this.toast('Copied the snip and its screenshot (daemon offline).');
       } else {
-        await navigator.clipboard.writeText(res.markdown);
-        const n = this.state?.batch.snips.length ?? 0;
-        this.toast(`Copied ${n} snip${n === 1 ? '' : 's'}. Paste into your agent, or it can call get_latest_batch.`);
+        // The agent already has it, so a clipboard refusal (page not focused) is no reason to report a failure.
+        const copying = navigator.clipboard.writeText(res.markdown);
+        if (res.toAgent) await copying.catch(() => {});
+        else await copying;
+        const n = plural(this.state?.batch.snips.length ?? 0, 'snip');
+        this.toast(res.toAgent ? `Sent ${n} to your agent.` : `Copied ${n}. Paste into your agent.`);
       }
     } catch (err) {
       this.toast(`Send failed: ${(err as Error).message}`, true);

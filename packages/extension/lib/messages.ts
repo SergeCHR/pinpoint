@@ -38,6 +38,8 @@ export interface UiState {
   batch: Batch;
   thumbs: Record<string, string>;
   daemon: boolean;
+  /** An agent is waiting in wait_for_batch: Send hands it the batch. */
+  watching: boolean;
 }
 
 /** content -> background */
@@ -67,6 +69,8 @@ export interface SendResult {
   error?: string;
   /** The markdown was copied, but with something the user should know (screenshots not saved). */
   warning?: string;
+  /** A watching agent received the batch. */
+  toAgent?: boolean;
 }
 
 /** background -> content */
