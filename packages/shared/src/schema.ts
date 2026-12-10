@@ -49,6 +49,43 @@ export const NodeSummary = v.object({
 });
 export type NodeSummary = v.InferOutput<typeof NodeSummary>;
 
+export const AnimationKeyframe = v.object({
+  /** 0–1. */
+  offset: v.number(),
+  /** Easing from this keyframe to the next, when it isn't linear. */
+  easing: v.optional(v.string()),
+  /** CSS property name → value. */
+  values: v.record(v.string(), v.string()),
+});
+export type AnimationKeyframe = v.InferOutput<typeof AnimationKeyframe>;
+
+/** A CSS transition, CSS animation or Web Animation running on the element (or an ancestor) when it was snipped. */
+export const AnimationCapture = v.object({
+  kind: v.picklist(['transition', 'animation', 'web-animation']),
+  /** The transitioned property, the @keyframes name, or the Web Animation's id. */
+  name: v.optional(v.string()),
+  /** Descriptor of the ancestor it runs on; absent when it runs on the snipped element itself. */
+  on: v.optional(v.string()),
+  /** e.g. `::before`. */
+  pseudo: v.optional(v.string()),
+  /** ms */
+  duration: v.number(),
+  /** ms */
+  delay: v.number(),
+  easing: v.string(),
+  iterations: v.union([v.number(), v.literal('infinite')]),
+  direction: v.string(),
+  fill: v.string(),
+  playState: v.string(),
+  playbackRate: v.optional(v.number()),
+  /** How far through the current iteration by time (before easing), 0–1; absent while it is in its delay or after it ended. */
+  progress: v.optional(v.number()),
+  /** 0-based; only for animations that repeat. */
+  iteration: v.optional(v.number()),
+  keyframes: v.array(AnimationKeyframe),
+});
+export type AnimationCapture = v.InferOutput<typeof AnimationCapture>;
+
 export const ElementCapture = v.object({
   selector: v.string(),
   descriptor: v.string(),
@@ -69,6 +106,8 @@ export const ElementCapture = v.object({
     after: v.array(NodeSummary),
   }),
   react: v.optional(ReactInfo),
+  /** Animations on the element and its ancestors at the moment of the snip. */
+  animations: v.optional(v.array(AnimationCapture)),
 });
 export type ElementCapture = v.InferOutput<typeof ElementCapture>;
 
@@ -129,6 +168,8 @@ export const Snip = v.object({
     path: v.optional(v.string()),
   }),
   ink: v.optional(v.array(InkMark)),
+  /** The page was frozen when this was snipped: hover states held, animations paused. */
+  frozen: v.optional(v.boolean()),
 });
 export type Snip = v.InferOutput<typeof Snip>;
 

@@ -69,6 +69,7 @@ button.icon::before { content: ''; position: absolute; inset: -4px; }
 @media (hover: hover) { button.icon:hover { background: var(--fill); color: var(--ink); } }
 button.icon:active { background: var(--fill2); }
 button.icon:disabled { color: var(--ink3); opacity: .5; cursor: default; background: none; }
+button.icon[aria-pressed="true"].freeze { color: var(--acc); background: color-mix(in oklch, var(--acc) 14%, transparent); }
 button.stacked { display: inline-grid; place-items: center; }
 button.stacked > span { grid-area: 1 / 1; }
 button.stacked > .off { visibility: hidden; }

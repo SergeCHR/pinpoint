@@ -65,12 +65,15 @@ Installing stops a daemon an agent already started, so the service owns the port
 | **Drag** | Snip a region: every element inside it, or the element that contains it. |
 | `[` / `]` | Move the highlight to the parent or child. |
 | **Hold `Space`** | Use the page normally while held, e.g. to open a modal. The strip and tray also have a pause button. |
+| `F` | Freeze the page: what's hovered stays hovered, the page stops hearing about the pointer (so hover menus stay open while you snip inside them), and CSS and Web Animations pause where they are. `F` again releases it. The strip and tray also have a freeze button. |
 | **Enter / Esc** | Save or discard the note. |
 | **Hover a row** | Preview the screenshot beside the tray. The snip's badge on the page lights up. |
 | **Zoom & mark up** | The row's zoom button (or a click on the preview) opens the screenshot. Draw on it with the pen (`P`) or box (`B`), pan with `V`, Space or scroll, zoom with ⌘/Ctrl+scroll, `+`/`−`, `0` to fit. |
 | **Copy** / **Send** | Copy the batch as markdown. While an agent is watching, the button reads **Send** and also hands the batch to the agent; it still copies. |
 
-Hover states survive snipping: hover the menu open, then click the item.
+Hover states survive snipping: hover the menu open, then click the item. For a menu or tooltip that closes when the pointer heads for the tray, press `F` while it's open.
+
+A snip records the animations running on the element and its ancestors: what's animating, from and to which values, duration, easing, and how far along it is. Freeze first to catch one mid-flight. Animations driven from JavaScript frame by frame (springs, `requestAnimationFrame` loops) aren't seen and keep running when frozen; Web Animations, which some libraries use for transforms and opacity, are. Hover is held through the page's stylesheets, so rules in a stylesheet loaded from another origin keep following the pointer.
 
 Right-click the icon for **Disable on this site** or **Disable in this tab**. On a disabled site pinpoint injects nothing and the icon is greyed out. Manage blocked sites on the extension's options page.
 

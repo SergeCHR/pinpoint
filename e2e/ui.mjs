@@ -244,7 +244,7 @@ await seed([]);
   await click('button[aria-label="Pause picking"]');
   await click('button[aria-label="Collapse"]');
   assert.equal((await ax('.pill .expand')).name, 'Expand pinpoint, 10 snips, paused');
-  const pillPause = await ax('.pill button[aria-pressed]');
+  const pillPause = await ax('.pill button.pause');
   assert.deepEqual([pillPause.name, pillPause.pressed], ['Resume picking', 'true'], 'the pill pause mirrors the tray');
   const before = await rect('.pill');
   await page.mouse.move(before.x + 20, before.y + 10);
@@ -266,7 +266,7 @@ await seed([]);
 {
   await seed(snips(3));
   await wait(400); // let the tray's entrance animation (a scale) finish before measuring
-  const pause = await ax('.tray-head button[aria-pressed]');
+  const pause = await ax('.tray-head button.pause');
   assert.deepEqual([pause.name, pause.pressed], ['Pause picking', 'false']);
   assert.equal((await ax('button[title="Collapse"]')).name, 'Collapse');
   assert.equal((await ax('button[title="Close pinpoint on this tab"]')).name, 'Close pinpoint on this tab');
@@ -287,12 +287,12 @@ await seed([]);
     assert.deepEqual(i.svg, [14, 14]);
     assert.ok(i.title, 'tooltip kept');
   }
-  const w1 = (await rect('.tray-head button[aria-pressed]')).width;
-  await click('.tray-head button[aria-pressed]');
-  const resumed = await ax('.tray-head button[aria-pressed]');
+  const w1 = (await rect('.tray-head button.pause')).width;
+  await click('.tray-head button.pause');
+  const resumed = await ax('.tray-head button.pause');
   assert.deepEqual([resumed.name, resumed.pressed], ['Resume picking', 'true']);
-  assert.equal((await rect('.tray-head button[aria-pressed]')).width, w1, 'pause toggle keeps its width');
-  await click('.tray-head button[aria-pressed]');
+  assert.equal((await rect('.tray-head button.pause')).width, w1, 'pause toggle keeps its width');
+  await click('.tray-head button.pause');
   step('03 icon buttons: SVG, named, pressed state, 24px hit areas');
 }
 
@@ -306,10 +306,10 @@ await seed([]);
     await wait(80);
     return on;
   };
-  await click('.tray-head button[aria-pressed]'); // pause
-  await click('.tray-head button[aria-pressed]'); // resume
+  await click('.tray-head button.pause'); // pause
+  await click('.tray-head button.pause'); // resume
   assert.ok(await passthroughWhileSpace(), 'Space after clicking Resume is passthrough');
-  assert.equal((await ax('.tray-head button[aria-pressed]')).pressed, 'false', 'still not paused');
+  assert.equal((await ax('.tray-head button.pause')).pressed, 'false', 'still not paused');
 
   await click('.foot button:not(.primary)'); // arms "Clear all?"
   await page.keyboard.press(' ');
@@ -317,7 +317,7 @@ await seed([]);
   assert.equal((await storedBatch()).snips.length, 3, 'Space did not confirm Clear all');
 
   await page.keyboard.press('Escape');
-  await ui(function () { this.querySelector('.tray-head button[aria-pressed]').focus(); });
+  await ui(function () { this.querySelector('.tray-head button.pause').focus(); });
   await page.keyboard.press('Tab');
   const viaKeyboard = await ui(function () { const b = this.activeElement; return [b?.ariaLabel, b?.matches(':focus-visible')]; });
   assert.deepEqual(viaKeyboard, ['Collapse', true], 'Tab reaches tray buttons with a focus ring');
@@ -708,7 +708,7 @@ await seed([]);
     input.addEventListener('blur', () => window.__seen.push('input blur'));
   });
   for (const label of ['Pause picking', 'Resume picking', 'Pause picking']) await click(`button[aria-label="${label}"]`);
-  assert.equal((await ax('.tray-head button[aria-pressed]')).pressed, 'true', 'the pause button still works');
+  assert.equal((await ax('.tray-head button.pause')).pressed, 'true', 'the pause button still works');
   const head = await rect('.tray-head');
   await page.mouse.move(head.x + 120, head.y + 10);
   await page.mouse.down();
@@ -719,6 +719,66 @@ await seed([]);
   assert.ok(await page.evaluate(() => document.activeElement?.className === 'e2e-menu-input'), 'the page keeps its focus');
   await click('button[aria-label="Resume picking"]');
   step('10 presses on the tray never reach the page or take its focus');
+}
+
+// ---------- 13 freeze holds a hover menu still and pauses animations ----------
+{
+  await page.evaluate(() => document.querySelector('.e2e-menu-input')?.remove());
+  await seed([]);
+  const box = await ui(function () { return getComputedStyle(this.querySelector('.pill')).display === 'flex' ? '.pill' : '.tray'; });
+  const item = () =>
+    page.evaluate(() => {
+      const li = document.querySelectorAll('.menu li')[1];
+      return li ? getComputedStyle(li).backgroundColor : null;
+    });
+  await page.locator('.menu-trigger').hover();
+  await page.locator('.menu li').nth(1).hover();
+  await wait(300);
+  const hovered = await item();
+  assert.notEqual(hovered, 'rgba(0, 0, 0, 0)', 'the item shows its :hover background');
+  await page.evaluate(() => {
+    window.__pulse = document.querySelector('.hero-sub').animate([{ opacity: 1 }, { opacity: 0.2 }], { duration: 4000, iterations: Infinity, direction: 'alternate', easing: 'ease-in-out' });
+    window.__seen = [];
+    for (const t of ['mouseout', 'pointerout', 'mouseover', 'mousemove', 'pointermove', 'focusin']) document.addEventListener(t, (e) => window.__seen.push(e.type));
+  });
+
+  await page.keyboard.press('f');
+  assert.equal((await ax(`${box} .freeze`)).pressed, 'true', 'F freezes, and the button says so');
+  // Leave the menu: across the page, then onto our UI.
+  await page.mouse.move(300, 700, { steps: 8 });
+  const ours = await rect(box);
+  await page.mouse.move(ours.x + 16, ours.y + 16, { steps: 8 });
+  await wait(250);
+  assert.equal(await item(), hovered, 'the JS hover menu stays open and the item keeps its :hover style');
+  assert.deepEqual(await page.evaluate(() => window.__seen), [], 'the page saw no hover, move or focus event');
+  const paused = await page.evaluate(() => [__pulse.playState, __pulse.currentTime]);
+  await wait(200);
+  assert.equal(paused[0], 'paused', 'the page animation is paused');
+  assert.deepEqual(await page.evaluate(() => [__pulse.playState, __pulse.currentTime]), paused, 'and stays where it was');
+  const first = await page.locator('.menu li').first().boundingBox();
+  await page.mouse.move(first.x + 10, first.y + 10, { steps: 3 });
+  await wait(250);
+  assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('.menu li')).backgroundColor), 'rgba(0, 0, 0, 0)', 'nothing else takes :hover while frozen');
+
+  await page.locator('.hero-sub').click();
+  await wait(700);
+  await page.keyboard.press('Enter');
+  await wait(400);
+  const s = (await storedBatch()).snips.at(-1);
+  assert.equal(s.frozen, true, 'the snip records the freeze');
+  const a = s.element.animations?.[0];
+  assert.ok(a, 'the snip lists the animation');
+  assert.deepEqual([a.kind, a.playState, a.iterations, a.direction, a.easing, a.duration], ['web-animation', 'paused', 'infinite', 'alternate', 'ease-in-out', 4000]);
+  assert.deepEqual(a.keyframes.map((k) => k.values.opacity), ['1', '0.2']);
+
+  await page.keyboard.press('f');
+  await wait(250);
+  assert.equal((await ax(`${box} .freeze`)).pressed, 'false');
+  assert.equal(await item(), null, 'unfrozen, the menu closes: the page learns the pointer left it');
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[data-pinpoint-hover]').length), 0, 'the held hover is released');
+  assert.equal(await page.evaluate(() => __pulse.playState), 'running', 'the animation plays again');
+  await page.evaluate(() => __pulse.cancel());
+  step('13 freeze holds a hover menu and pauses animations; snips record both; unfreezing catches the page up');
 }
 
 // ---------- 12 daemon offline ----------

@@ -1,4 +1,4 @@
-import { type Batch, type Edges, markedImagePath, type NodeSummary, type ReactInfo, type Rect, type Snip } from './schema';
+import { type AnimationCapture, type Batch, type Edges, markedImagePath, type NodeSummary, type ReactInfo, type Rect, type Snip } from './schema';
 
 export const PREAMBLE =
   'The user marked these UI elements in the browser and left a note on each. ' +
@@ -23,6 +23,35 @@ function source(react: ReactInfo | undefined): string | undefined {
   return react.components.length ? chain.trim() : undefined;
 }
 
+const pct = (n: number) => `${Math.round(n * 100)}%`;
+
+function animationLine(a: AnimationCapture): string {
+  const timing = [`${px(a.duration)}ms ${a.easing}`];
+  if (a.delay) timing.push(`delay ${px(a.delay)}ms`);
+  if (a.iterations !== 1) timing.push(a.iterations === 'infinite' ? 'infinite' : `${a.iterations} iterations`);
+  if (a.direction !== 'normal') timing.push(a.direction);
+  // Browsers give every CSS transition `fill: backwards`; only an animation's fill is the author's choice.
+  if (a.kind !== 'transition' && a.fill !== 'none' && a.fill !== 'auto') timing.push(`fill ${a.fill}`);
+  if (a.playbackRate !== undefined) timing.push(`playback rate ${a.playbackRate}`);
+  const where = a.progress === undefined ? '' : ` ${px(a.progress * a.duration)}ms in (${pct(a.progress)})${a.iteration ? ` of iteration ${a.iteration + 1}` : ''}`;
+  const target = a.on || a.pseudo ? `on \`${a.on ?? ''}${a.pseudo ?? ''}\`` : '';
+  const name = a.name ? ` \`${a.name}\`` : '';
+  return `- ${a.kind}${name} — ${timing.join(', ')}; ${a.playState}${where}${target ? ` · ${target}` : ''}`;
+}
+
+/** A from → to pair per property when there are just two keyframes, otherwise one line per keyframe. */
+function keyframeLines(a: AnimationCapture): string[] {
+  const [first, last] = a.keyframes;
+  if (a.keyframes.length === 2 && first!.offset === 0 && last!.offset === 1) {
+    const props = [...new Set([...Object.keys(first!.values), ...Object.keys(last!.values)])];
+    return props.map((p) => `  - ${p}: ${first!.values[p] ?? '(underlying)'} → ${last!.values[p] ?? '(underlying)'}`);
+  }
+  return a.keyframes.map((k) => {
+    const values = Object.entries(k.values).map(([p, val]) => `${p}: ${val}`).join('; ');
+    return `  - ${pct(k.offset)}: ${values || '(underlying)'}${k.easing ? ` (${k.easing})` : ''}`;
+  });
+}
+
 function heading(s: Snip): string {
   if (s.kind === 'region') return `## #${s.n} — region ${s.region ? size(s.region.rect) : ''}`.trimEnd();
   return `## #${s.n} — \`${s.element?.descriptor ?? 'element'}\``;
@@ -41,6 +70,7 @@ export function renderSnip(s: Snip, opts: RenderOptions = {}): string {
   // Only the daemon draws marks, so without a stored image there is no marked one to point at.
   const marks = s.screenshot.path ? (s.ink?.length ?? 0) : 0;
   if (marks) out.push(`_Screenshot marked up (${marks} mark${marks === 1 ? '' : 's'})._`, '');
+  if (s.frozen) out.push('_Snipped with the page frozen: hover states held, animations paused._', '');
 
   const p = s.page;
   out.push(`- Page: ${p.url} — viewport ${p.viewport.width}×${p.viewport.height} @${p.dpr}x, ${p.colorScheme}`);
@@ -60,6 +90,10 @@ export function renderSnip(s: Snip, opts: RenderOptions = {}): string {
     if (e.parent) out.push(`- Parent: ${summary(e.parent)}`);
     for (const sib of e.siblings.before) out.push(`- Sibling before: ${summary(sib)}`);
     for (const sib of e.siblings.after) out.push(`- Sibling after: ${summary(sib)}`);
+
+    if (e.animations?.length) {
+      out.push('', 'Animations at the moment of the snip:', ...e.animations.flatMap((a) => [animationLine(a), ...keyframeLines(a)]));
+    }
 
     const styles = Object.entries(e.styles);
     if (styles.length) {
