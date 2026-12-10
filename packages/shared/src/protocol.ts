@@ -54,6 +54,10 @@ export const DaemonRequest = v.variant('t', [
 ]);
 export type DaemonRequest = v.InferOutput<typeof DaemonRequest>;
 
+/** Daemon -> extension, no reply expected. `watching`: an agent is waiting in wait_for_batch, so Send reaches it. */
+export const DaemonEvent = v.variant('t', [v.object({ t: v.literal('watch'), watching: v.boolean() })]);
+export type DaemonEvent = v.InferOutput<typeof DaemonEvent>;
+
 export const Reply = v.variant('ok', [
   v.object({ t: v.literal('reply'), rid: v.string(), ok: v.literal(true), result: v.unknown() }),
   v.object({ t: v.literal('reply'), rid: v.string(), ok: v.literal(false), error: v.string() }),

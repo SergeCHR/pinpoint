@@ -1,6 +1,12 @@
 import { ensureDaemon } from './launch';
 
-type Message = { jsonrpc: '2.0'; id?: string | number | null; method?: string; result?: { protocolVersion?: unknown } };
+type Message = {
+  jsonrpc: '2.0';
+  id?: string | number | null;
+  method?: string;
+  params?: { requestId?: string | number; name?: string };
+  result?: { protocolVersion?: unknown };
+};
 
 const log = (msg: string) => console.error(`pinpoint: ${msg}`);
 
@@ -40,8 +46,12 @@ export async function relay(port: number) {
   let protocolVersion: string | undefined;
   const write = (msg: unknown) => process.stdout.write(JSON.stringify(msg) + '\n');
 
-  const post = (msg: Message) =>
+  /** In-flight requests by JSON-RPC id, so a cancel from the agent can close the daemon request too. */
+  const open = new Map<string | number, AbortController>();
+
+  const post = (msg: Message, signal?: AbortSignal) =>
     fetch(url, {
+      signal,
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -52,20 +62,44 @@ export async function relay(port: number) {
     });
 
   async function forward(msg: Message) {
+    // The daemon only learns of a cancel through the dropped connection, which is what ends a wait_for_batch.
+    if (msg.method === 'notifications/cancelled' && msg.params?.requestId !== undefined) {
+      open.get(msg.params.requestId)?.abort();
+      return;
+    }
+    const abort = new AbortController();
+    if (msg.id !== undefined && msg.id !== null) open.set(msg.id, abort);
+    try {
+      await send(msg, abort.signal);
+    } finally {
+      if (msg.id !== undefined && msg.id !== null && open.get(msg.id) === abort) {
+        open.delete(msg.id);
+        waits.delete(msg.id);
+      }
+    }
+  }
+
+  async function send(msg: Message, signal: AbortSignal) {
     let res: Response;
     try {
-      res = await post(msg);
+      res = await post(msg, signal);
     } catch {
+      if (signal.aborted) return;
       // The daemon went away mid-session (killed, machine slept…): bring it back once.
       try {
         await ensureDaemon(port);
-        res = await post(msg);
+        res = await post(msg, signal);
       } catch (err) {
-        if (msg.id !== undefined) write(errorReply(msg.id, `pinpoint daemon unreachable: ${(err as Error).message}`));
+        if (msg.id !== undefined && !signal.aborted) write(errorReply(msg.id, `pinpoint daemon unreachable: ${(err as Error).message}`));
         return;
       }
     }
-    const out = await replies(res);
+    let out: Message[];
+    try {
+      out = await replies(res);
+    } catch {
+      return; // cancelled while the body was still arriving
+    }
     if (!out.length && msg.id !== undefined && res.status !== 202) {
       write(errorReply(msg.id, `pinpoint daemon answered HTTP ${res.status}`));
     }
@@ -77,6 +111,7 @@ export async function relay(port: number) {
   }
 
   const inflight = new Set<Promise<void>>();
+  const waits = new Set<string | number>();
   let buffer = '';
   const decoder = new TextDecoder();
   for await (const chunk of process.stdin) {
@@ -93,6 +128,7 @@ export async function relay(port: number) {
         log(`ignoring a line that is not JSON: ${line.slice(0, 80)}`);
         continue;
       }
+      if (msg.method === 'tools/call' && msg.params?.name === 'wait_for_batch' && msg.id != null) waits.add(msg.id);
       // Requests run concurrently so a slow live screenshot doesn't hold up the rest.
       const p = forward(msg).finally(() => inflight.delete(p));
       inflight.add(p);
@@ -100,5 +136,7 @@ export async function relay(port: number) {
       if (msg.method === 'initialize') await p;
     }
   }
+  // The agent closed stdin, so nobody is left to read a batch: end any wait instead of holding it for minutes.
+  for (const [id, abort] of open) if (waits.has(id)) abort.abort();
   await Promise.all(inflight);
 }

@@ -4,6 +4,7 @@ import { Bridge } from './bridge';
 import { handleMcp } from './mcp';
 import { resolveFrames } from './sourcemap';
 import { Store } from './store';
+import { Watch } from './watch';
 
 const PRUNE_EVERY_MS = 6 * 60 * 60 * 1000;
 const EXTENSION_ORIGIN = /^(chrome|moz)-extension:\/\//;
@@ -18,15 +19,17 @@ export async function startDaemon({ port, store = new Store() }: DaemonOptions) 
   await store.prune();
   const pruneTimer = setInterval(() => void store.prune(), PRUNE_EVERY_MS);
   const bridge = new Bridge();
+  const watch = new Watch((watching) => bridge.notify({ t: 'watch', watching }));
   const allowedHosts = new Set([`127.0.0.1:${port}`, `localhost:${port}`]);
 
   async function handleExt(msg: ExtRequest): Promise<unknown> {
     switch (msg.t) {
       case 'hello':
-        return { dataDir: store.root };
+        return { dataDir: store.root, watching: watch.watching };
       case 'batch:sync':
-        // An untouched batch isn't worth a folder on disk.
-        if (msg.batch.snips.length || msg.batch.message.trim()) await store.saveBatch(msg.batch);
+        // An untouched batch isn't worth a folder on disk, but it still replaces the last one as the tray's batch.
+        if (msg.batch.snips.length || msg.batch.message.trim() || (await store.loadBatch(msg.batch.id))) await store.saveBatch(msg.batch);
+        else await store.setCurrent(msg.batch.id);
         return {};
       case 'snip:image':
         return { path: await store.saveImage(msg.batchId, msg.snipId, msg.png) };
@@ -39,7 +42,7 @@ export async function startDaemon({ port, store = new Store() }: DaemonOptions) 
         return { sources: await resolveFrames(msg.frames) };
       case 'batch:send':
         await store.markSent(msg.batchId);
-        return {};
+        return { toAgent: watch.sent(msg.batchId) };
     }
   }
 
@@ -60,7 +63,9 @@ export async function startDaemon({ port, store = new Store() }: DaemonOptions) 
       if (url.pathname === '/mcp') {
         // Agents connect without an Origin; a browser page always sends one.
         if (origin && !EXTENSION_ORIGIN.test(origin)) return new Response('forbidden', { status: 403 });
-        return handleMcp(req, store, bridge);
+        // wait_for_batch holds the request open for minutes; Bun would otherwise drop it after 10 idle seconds.
+        srv.timeout(req, 0);
+        return handleMcp(req, { store, bridge, watch });
       }
       if (url.pathname === '/health') {
         // `app` lets `pinpoint mcp` tell its own daemon from whatever else holds the port.
@@ -108,8 +113,10 @@ export async function startDaemon({ port, store = new Store() }: DaemonOptions) 
     server,
     store,
     bridge,
+    watch,
     stop() {
       clearInterval(pruneTimer);
+      watch.stop();
       server.stop(true);
     },
   };

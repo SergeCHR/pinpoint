@@ -16,7 +16,7 @@ async function renderDaemon() {
   shown = connected;
   daemonEl.replaceChildren(
     ...(connected
-      ? [h('b', { textContent: 'Daemon connected.' }), ' Your agent can fetch what you send with ', h('code', { textContent: 'get_latest_batch' }), '.']
+      ? [h('b', { textContent: 'Daemon connected.' }), ' Paste what you copy into your agent, or ask it to ', h('code', { textContent: 'watch pinpoint' }), ' and Send goes straight to it.']
       : [
           h('b', { textContent: 'The pinpoint daemon isn’t running.' }),
           ' Copying snips still works, but screenshots aren’t saved and your agent can’t fetch them. Run ',

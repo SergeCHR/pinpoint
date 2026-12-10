@@ -81,7 +81,7 @@ describe('store', () => {
   beforeAll(async () => (dir = await mkdtemp(join(tmpdir(), 'pinpoint-store-'))));
   afterAll(() => rm(dir, { recursive: true, force: true }));
 
-  test('latest prefers the sent batch and falls back to the current draft', async () => {
+  test('latest is the batch in the tray, sent or not, and nothing once the tray is cleared', async () => {
     const store = new Store(dir);
     await store.init();
     expect(await store.latest()).toBeUndefined();
@@ -91,6 +91,11 @@ describe('store', () => {
     const latest = await store.latest();
     expect(latest?.sent).toBe(true);
     expect(latest?.batch.sentAt).toBeString();
+    // Clear starts a new, empty batch: the sent one must not linger as "latest".
+    await store.setCurrent('fresh');
+    expect(await store.latest()).toBeUndefined();
+    await store.saveBatch({ ...batch([snip(2)]), id: 'fresh' });
+    expect((await store.latest())?.batch.snips.map((s) => s.n)).toEqual([2]);
   });
 
   test('draws marks into a separate PNG and removes it once the marks are cleared', async () => {
@@ -148,11 +153,17 @@ describe('server', () => {
     expect((await fetch(url('/health'), { headers: { host: 'evil.example' } })).status).toBe(403);
   });
 
-  test('extension socket stores a batch the MCP tool then returns', async () => {
+  /** The extension's side of the socket: request/reply calls, plus the events the daemon pushes. */
+  async function extension() {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`, { headers: { origin: 'chrome-extension://abc' } } as never);
+    const events: { t: string; watching?: boolean }[] = [];
+    ws.addEventListener('message', (e) => {
+      const msg = JSON.parse(String(e.data));
+      if (msg.t !== 'reply') events.push(msg);
+    });
     await new Promise((r) => (ws.onopen = r));
     const call = (body: object) =>
-      new Promise<{ ok: boolean }>((resolve) => {
+      new Promise<{ ok: boolean; result?: any }>((resolve) => {
         const rid = crypto.randomUUID();
         ws.addEventListener('message', function on(e) {
           const msg = JSON.parse(String(e.data));
@@ -162,20 +173,70 @@ describe('server', () => {
         });
         ws.send(JSON.stringify({ ...body, rid }));
       });
+    return { ws, call, events };
+  }
+
+  const tool = async (name: string, args: object, signal?: AbortSignal) => {
+    const res = await fetch(url('/mcp'), {
+      method: 'POST',
+      signal,
+      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+    });
+    return (await res.json()).result as { isError?: boolean; content: { type: string; text?: string }[] };
+  };
+
+  const until = async (check: () => boolean) => {
+    for (let i = 0; i < 100 && !check(); i++) await Bun.sleep(10);
+    expect(check()).toBe(true);
+  };
+
+  test('extension socket stores a batch the MCP tool then returns', async () => {
+    const { ws, call } = await extension();
     expect((await call({ t: 'batch:sync', batch: batch([snip(1)]) })).ok).toBe(true);
-    expect((await call({ t: 'batch:send', batchId: 'b1' })).ok).toBe(true);
+    expect(await call({ t: 'batch:send', batchId: 'b1' })).toMatchObject({ ok: true, result: { toAgent: false } });
     expect((await call({ t: 'batch:sync', batch: { nope: 1 } })).ok).toBe(false);
     expect(await call({ t: 'snip:image', batchId: 'b1', snipId: 's1', png: 'iVBO' })).toMatchObject({ ok: true });
     expect(await call({ t: 'snip:image:get', batchId: 'b1', snipId: 's1' })).toMatchObject({ ok: true, result: { png: 'iVBO' } });
     expect(await call({ t: 'snip:image:get', batchId: 'b1', snipId: 'nope' })).toMatchObject({ ok: false });
-    ws.close();
 
-    const res = await fetch(url('/mcp'), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream', 'mcp-protocol-version': '2025-06-18' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_latest_batch', arguments: { include_images: false } } }),
-    });
-    const body = await res.json();
-    expect(body.result.content[0].text).toContain('**Note:** note 1');
+    expect((await tool('get_latest_batch', { include_images: false })).content[0]!.text).toContain('**Note:** note 1');
+
+    // Clear: the new, empty batch replaces the sent one, so the agent never gets a stale batch.
+    await call({ t: 'batch:sync', batch: { ...batch([]), id: 'b-empty' } });
+    expect((await tool('get_latest_batch', {})).isError).toBe(true);
+    expect(await Bun.file(join(dir, 'batches', 'b-empty')).exists()).toBe(false);
+    ws.close();
+  });
+
+  test('wait_for_batch hands over what the user sends, and says what it already had', async () => {
+    const { ws, call, events } = await extension();
+    expect((await call({ t: 'hello', version: '0' })).result.watching).toBe(false);
+    await call({ t: 'batch:sync', batch: { ...batch([snip(1)]), id: 'w1' } });
+
+    const waiting = tool('wait_for_batch', { include_images: false });
+    await until(() => events.some((e) => e.t === 'watch' && e.watching));
+    expect(await call({ t: 'batch:send', batchId: 'w1' })).toMatchObject({ ok: true, result: { toAgent: true } });
+    const got = (await waiting).content[0]!.text!;
+    expect(got).toContain('The user pressed Send');
+    expect(got).toContain('Batch id: w1');
+    expect(got).not.toContain('already received');
+
+    // Sent while the agent is busy fixing: it waits for the next call instead of being lost.
+    await call({ t: 'batch:sync', batch: { ...batch([snip(1), snip(2)]), id: 'w1' } });
+    expect(await call({ t: 'batch:send', batchId: 'w1' })).toMatchObject({ result: { toAgent: true } });
+    const again = (await tool('wait_for_batch', { include_images: false })).content[0]!.text!;
+    expect(again).toContain('You already received #1 unchanged');
+    expect(again).toContain('## #2');
+
+    // Cancelling the call ends the watch: the tray goes back to Copy, and a send no longer queues.
+    const abort = new AbortController();
+    const cancelled = tool('wait_for_batch', {}, abort.signal).catch(() => undefined);
+    await Bun.sleep(50);
+    abort.abort();
+    await cancelled;
+    await until(() => events.at(-1)?.watching === false);
+    expect(await call({ t: 'batch:send', batchId: 'w1' })).toMatchObject({ result: { toAgent: false } });
+    ws.close();
   });
 });
