@@ -1,5 +1,6 @@
 import { browser } from 'wxt/browser';
 import { INSTALL_URL } from '@pinpoint/shared';
+import { START_DAEMON } from '../../lib/daemon';
 import { h } from '../../lib/dom';
 import type { Envelope, UiState } from '../../lib/messages';
 
@@ -20,7 +21,7 @@ async function renderDaemon() {
       : [
           h('b', { textContent: 'The pinpoint daemon isn’t running.' }),
           ' Copying snips still works, but screenshots aren’t saved and your agent can’t fetch them. Run ',
-          h('code', { textContent: 'pinpoint daemon' }),
+          h('code', { textContent: START_DAEMON }),
           ', or ',
           h('code', { textContent: 'pinpoint setup' }),
           ' so your agent starts it. ',

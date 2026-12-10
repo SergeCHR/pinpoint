@@ -1,5 +1,6 @@
 import { type InkMark, SCHEMA_VERSION, type Rect, type Snip } from '@pinpoint/shared';
 import { captureElement, captureMember, pageInfo, regionMembers } from './collect';
+import { START_DAEMON } from './daemon';
 import { h, kbd } from './dom';
 import type { CaptureRequest, CaptureResult, FiberInfo, LivePrepared, SendResult, SnipDraft, TrayPos, UiState } from './messages';
 import { toBackground } from './messages';
@@ -798,7 +799,7 @@ export class Overlay {
     this.daemonNote.replaceChildren(
       h('b', { textContent: 'The pinpoint daemon isn’t running.' }),
       ' Copy still works. Run ',
-      h('code', { textContent: 'pinpoint daemon' }),
+      h('code', { textContent: START_DAEMON }),
       ', or ',
       help,
       '.',

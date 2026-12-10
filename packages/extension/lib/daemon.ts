@@ -4,6 +4,9 @@ import { DaemonEvent, DaemonRequest, DEFAULT_PORT, type ExtRequestBody, Reply } 
 // `bun run dev` builds against a dev daemon on another port, so it can run beside an installed one.
 const DAEMON_PORT = Number(import.meta.env.WXT_PINPOINT_PORT) || DEFAULT_PORT;
 const URL_WS = `ws://127.0.0.1:${DAEMON_PORT}/ws`;
+/** What to run when the daemon is down, shown in the tray and on the options page. */
+export const START_DAEMON =
+  import.meta.env.COMMAND === 'serve' ? 'bun run dev' : DAEMON_PORT === DEFAULT_PORT ? 'pinpoint daemon' : `pinpoint daemon --port ${DAEMON_PORT}`;
 const REQUEST_TIMEOUT_MS = 10_000;
 // Chrome keeps a service worker alive while its WebSocket has traffic at least every 30s.
 const KEEPALIVE_MS = 20_000;
