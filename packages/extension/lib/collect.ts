@@ -1,4 +1,4 @@
-import type { Edges, ElementCapture, NodeSummary, PageInfo, Rect, RegionMember } from '@pinpoint/shared';
+import type { AnimationCapture, AnimationKeyframe, Edges, ElementCapture, NodeSummary, PageInfo, Rect, RegionMember } from '@pinpoint/shared';
 import { descriptor, stableClasses, uniqueSelector } from './selector';
 
 /** [property, default]. `null` means always report. Non-default values are what the agent needs to reason about. */
@@ -198,6 +198,79 @@ export function trimmedHtml(el: Element): { html: string; truncated: boolean } {
   return { html: trimClone(el, 0).outerHTML.slice(0, HTML_LIMIT) + '…', truncated: true };
 }
 
+const ANIMATION_LIMIT = 6;
+const KEYFRAME_LIMIT = 10;
+const VALUE_LIMIT = 160;
+const KEYFRAME_META = new Set(['offset', 'computedOffset', 'easing', 'composite']);
+const cssName = (key: string) => (key.startsWith('--') ? key : key === 'cssFloat' ? 'float' : key.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+const clip = (s: string) => (s.length > VALUE_LIMIT ? s.slice(0, VALUE_LIMIT - 1) + '…' : s);
+
+function captureAnimation(a: Animation, on?: string): AnimationCapture | undefined {
+  const effect = a.effect;
+  if (!(effect instanceof KeyframeEffect)) return undefined;
+  const timing = effect.getComputedTiming();
+  const keyframes: AnimationKeyframe[] = effect.getKeyframes().slice(0, KEYFRAME_LIMIT).map((k, i, all) => {
+    const values: Record<string, string> = {};
+    for (const [key, val] of Object.entries(k)) if (!KEYFRAME_META.has(key) && val != null) values[cssName(key)] = clip(String(val));
+    const easing = i < all.length - 1 && k.easing && k.easing !== 'linear' ? k.easing : undefined;
+    return { offset: k.computedOffset, easing, values };
+  });
+  // A CSS animation's timing function lives on its keyframes; when they all share one, report it as the easing.
+  const kfEasings = new Set(keyframes.slice(0, -1).map((k) => k.easing ?? 'linear'));
+  let easing = timing.easing ?? 'linear';
+  if (easing === 'linear' && kfEasings.size === 1) {
+    easing = [...kfEasings][0]!;
+    for (const k of keyframes) delete k.easing;
+  }
+  const kind = a instanceof CSSTransition ? 'transition' : a instanceof CSSAnimation ? 'animation' : 'web-animation';
+  const name = a instanceof CSSTransition ? a.transitionProperty : a instanceof CSSAnimation ? a.animationName : a.id;
+  const iterations = timing.iterations ?? 1;
+  const duration = typeof timing.duration === 'number' ? timing.duration : 0;
+  // computedTiming.progress is after the effect's easing, which CSS transitions carry and CSS animations don't (theirs
+  // is on the keyframes). Time is the same for both, and the easing is reported alongside it.
+  let progress: number | undefined;
+  if (timing.progress != null && typeof timing.localTime === 'number' && duration > 0) {
+    const inIteration = timing.localTime - (timing.delay ?? 0) - (timing.currentIteration ?? 0) * duration;
+    progress = Math.min(1, Math.max(0, inIteration / duration));
+  }
+  return {
+    kind,
+    name: name || undefined,
+    on,
+    pseudo: effect.pseudoElement ?? undefined,
+    duration,
+    delay: timing.delay ?? 0,
+    easing,
+    iterations: Number.isFinite(iterations) ? iterations : 'infinite',
+    direction: timing.direction ?? 'normal',
+    fill: timing.fill ?? 'auto',
+    playState: a.playState,
+    playbackRate: a.playbackRate === 1 ? undefined : a.playbackRate,
+    progress,
+    iteration: iterations !== 1 && timing.currentIteration != null ? timing.currentIteration : undefined,
+    keyframes,
+  };
+}
+
+/** Animations on `el` (its pseudo-elements included) and then on each ancestor, nearest first. */
+export function captureAnimations(el: Element): AnimationCapture[] {
+  const out: AnimationCapture[] = [];
+  const own = el.getAnimations({ subtree: true }).filter((a) => (a.effect as KeyframeEffect | null)?.target === el);
+  for (const a of own) {
+    const c = captureAnimation(a);
+    if (c) out.push(c);
+  }
+  for (let p = el.parentElement; p && p !== document.documentElement && out.length < ANIMATION_LIMIT; p = p.parentElement) {
+    for (const a of p.getAnimations()) {
+      // An ancestor's finished entrance is history; one still running or held can explain how the element looks.
+      if (a.playState === 'finished') continue;
+      const c = captureAnimation(a, descriptor(p));
+      if (c) out.push(c);
+    }
+  }
+  return out.slice(0, ANIMATION_LIMIT);
+}
+
 export function captureElement(el: Element): ElementCapture {
   const cs = getComputedStyle(el);
   const ancestors: string[] = [];
@@ -206,6 +279,7 @@ export function captureElement(el: Element): ElementCapture {
   }
   const { html, truncated } = trimmedHtml(el);
   const parent = el.parentElement;
+  const animations = captureAnimations(el);
   return {
     selector: uniqueSelector(el),
     descriptor: descriptor(el),
@@ -221,6 +295,7 @@ export function captureElement(el: Element): ElementCapture {
     rect: pageRect(el),
     parent: parent && parent !== document.documentElement ? summarize(parent, true) : undefined,
     siblings: { before: siblings(el, 'previousElementSibling'), after: siblings(el, 'nextElementSibling') },
+    animations: animations.length ? animations : undefined,
   };
 }
 

@@ -4,6 +4,7 @@ import { START_DAEMON } from './daemon';
 import { h, kbd } from './dom';
 import type { CaptureRequest, CaptureResult, FiberInfo, LivePrepared, SendResult, SnipDraft, TrayPos, UiState } from './messages';
 import { toBackground } from './messages';
+import { Freeze, HOVER_EVENTS, OWN_EVENTS } from './freeze';
 import { clampToViewport, placeLabel } from './geometry';
 import { icon } from './icons';
 import { descriptor, resolveSelector } from './selector';
@@ -150,10 +151,11 @@ export class Overlay {
   private toastEl = h('div', { class: 'toast', role: 'status' });
   private alertEl = h('div', { class: 'toast error', role: 'alert' });
   private tray = h('div', { class: 'tray glass' });
-  /** The collapsed tray, and the default: a vertical strip with the count, pause, copy, and a button to expand. */
+  /** The collapsed tray, and the default: a vertical strip with the count, freeze, pause, copy, and a button to expand. */
   private pill = h('div', { class: 'pill glass' });
   private pillN = h('span', { class: 'n', ariaHidden: 'true' });
-  private pillPause = h('button', { class: 'icon' });
+  private pillPause = h('button', { class: 'icon pause' });
+  private pillFreeze = h('button', { class: 'icon freeze' }, icon('freeze'));
   private pillCopy = h('button', { class: 'icon' });
   private copyIcon = icon('copy');
   private sendIcon = icon('send');
@@ -167,6 +169,10 @@ export class Overlay {
 
   private active = false;
   private paused = false;
+  private freeze = new Freeze((a) => (a.effect as KeyframeEffect | null)?.target?.getRootNode() === this.root);
+  /** The page element the pointer was last over, kept while it is over our UI: what Freeze holds as hovered. */
+  private lastPageTarget: Element | null = null;
+  private pointerOnPage = true;
   private passthrough = false;
   private state: UiState | undefined;
   private pos: TrayPos = { x: 1, y: 0.5, collapsed: true };
@@ -200,7 +206,8 @@ export class Overlay {
   private daemonNote = h('div', { class: 'daemon-note', ariaLive: 'polite' });
   private daemonMode: 'offline' | 'watching' | 'idle' | undefined;
   private retryTimer = 0;
-  private pauseBtn = h('button', { class: 'icon' });
+  private pauseBtn = h('button', { class: 'icon pause' });
+  private freezeBtn = h('button', { class: 'icon freeze' }, icon('freeze'));
   private collapseBtn = h('button', { class: 'icon', title: 'Collapse', ariaLabel: 'Collapse' }, icon('collapse'));
   private pauseIcon = icon('pause');
   private playIcon = icon('play');
@@ -240,6 +247,9 @@ export class Overlay {
     for (const t of ['keydown', 'keyup', 'keypress', 'input', 'paste', 'copy', 'cut', 'wheel']) {
       this.root.addEventListener(t, (e) => e.stopPropagation());
     }
+    // While frozen, the pointer reaching our UI (or focus moving into it) must not look like leaving to the page's
+    // document listeners. Stopped at the host, after our own listeners inside it have run.
+    for (const t of OWN_EVENTS) this.host.addEventListener(t, (e) => this.freeze.active && e.stopPropagation());
     this.layer.addEventListener('click', blurAfterMouseClick);
     this.layer.addEventListener('animationend', (e) => {
       if (e.target === e.composedPath()[0]) (e.target as Element).classList.remove('enter', 'new');
@@ -272,6 +282,7 @@ export class Overlay {
     this.layoutTray();
     for (const t of BLOCKED_EVENTS) addEventListener(t, this.onBlocked, true);
     addEventListener('pointermove', this.onMove, true);
+    for (const t of HOVER_EVENTS) addEventListener(t, this.onHoverEvent, true);
     addEventListener('keydown', this.onKeyDown, true);
     addEventListener('keyup', this.onKeyUp, true);
     addEventListener('blur', this.onWindowBlur);
@@ -284,11 +295,13 @@ export class Overlay {
     this.active = false;
     for (const t of BLOCKED_EVENTS) removeEventListener(t, this.onBlocked, true);
     removeEventListener('pointermove', this.onMove, true);
+    for (const t of HOVER_EVENTS) removeEventListener(t, this.onHoverEvent, true);
     removeEventListener('keydown', this.onKeyDown, true);
     removeEventListener('keyup', this.onKeyUp, true);
     removeEventListener('blur', this.onWindowBlur);
     removeEventListener('resize', this.onResize);
     cancelAnimationFrame(this.raf);
+    this.freeze.stop(this.pointerAt());
     this.syncRetry(false);
     this.closeViewer?.();
     this.hidePeek();
@@ -399,6 +412,21 @@ export class Overlay {
   };
 
   private onMove = (e: PointerEvent) => {
+    const own = this.isOwn(e);
+    this.pointerOnPage = !own;
+    if (!own) {
+      const t = e.composedPath()[0];
+      if (t instanceof Element) this.lastPageTarget = t;
+    }
+    this.track(e);
+    if (this.freeze.active && !own) e.stopImmediatePropagation();
+  };
+
+  private onHoverEvent = (e: Event) => {
+    if (this.freeze.active && !this.isOwn(e)) e.stopImmediatePropagation();
+  };
+
+  private track(e: PointerEvent) {
     if (!this.picking) return;
     if (this.down && (e.buttons & 1)) {
       const dx = e.clientX - this.down.x;
@@ -416,7 +444,22 @@ export class Overlay {
       this.base = target;
       this.depth = 0;
     }
-  };
+  }
+
+  private pointerAt() {
+    return this.pointerOnPage ? this.lastPageTarget : null;
+  }
+
+  private toggleFreeze() {
+    if (this.freeze.active) {
+      this.freeze.stop(this.pointerAt());
+      this.toast('Page unfrozen');
+    } else {
+      this.freeze.start(this.lastPageTarget, this.pointerOnPage);
+      this.toast('Page frozen: hover and animations held. F to release.');
+    }
+    this.renderTray();
+  }
 
   private onKeyDown = (e: KeyboardEvent) => {
     if (!this.active || this.isOwn(e)) return;
@@ -432,6 +475,8 @@ export class Overlay {
     } else if (e.key === ' ') {
       this.passthrough = true;
       this.layer.classList.add('passthrough');
+    } else if ((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      this.toggleFreeze();
     } else if (e.key === '[' || e.key === ']') {
       const before = this.candidate();
       this.depth = Math.max(0, this.depth + (e.key === '[' ? 1 : -1));
@@ -505,6 +550,7 @@ export class Overlay {
         note: '',
         page: pageInfo(),
         screenshot: { crop: toPage(crop), truncated },
+        frozen: this.freeze.active || undefined,
       };
       let fibers: (FiberInfo | undefined)[];
       if (target.kind === 'element') {
@@ -631,6 +677,7 @@ export class Overlay {
   /** Each frame reads every rect first, then writes, so the page is laid out once per frame, not once per snip. */
   private loop = () => {
     if (!this.active) return;
+    this.freeze.sweep();
     // Reads.
     const marks: Mark[] = [];
     for (const s of this.state?.batch.snips ?? []) {
@@ -674,12 +721,12 @@ export class Overlay {
   private buildTray() {
     const closeBtn = h('button', { class: 'icon', title: 'Close pinpoint on this tab', ariaLabel: 'Close pinpoint on this tab' }, icon('close'));
     const headText = h('div', { class: 'head-text' }, this.titleEl, h('span', { class: 'head-sub' }, this.liveDot, this.subEl));
-    const head = h('div', { class: 'tray-head' }, headText, this.pauseBtn, this.collapseBtn, closeBtn);
+    const head = h('div', { class: 'tray-head' }, headText, this.freezeBtn, this.pauseBtn, this.collapseBtn, closeBtn);
     const setNewLabel = stackedLabels(this.newBtn, ['Clear', 'Clear all?']);
     const foot = h('div', { class: 'foot' }, this.messageEl, h('div', { class: 'row' }, this.newBtn, this.sendBtn), this.daemonNote);
     this.tray.append(head, this.listEl, foot);
 
-    this.pill.append(this.pillN, h('span', { class: 'rule' }), this.pillPause, this.pillCopy, h('span', { class: 'rule' }), this.expandBtn);
+    this.pill.append(this.pillN, h('span', { class: 'rule' }), this.pillFreeze, this.pillPause, this.pillCopy, h('span', { class: 'rule' }), this.expandBtn);
 
     for (const b of [this.pauseBtn, this.pillPause]) {
       b.addEventListener('click', () => {
@@ -687,6 +734,7 @@ export class Overlay {
         this.renderTray();
       });
     }
+    for (const b of [this.freezeBtn, this.pillFreeze]) b.addEventListener('click', () => this.toggleFreeze());
     this.pillCopy.addEventListener('click', () => void this.send());
     this.collapseBtn.addEventListener('click', (e) => {
       this.setCollapsed(true);
@@ -830,7 +878,13 @@ export class Overlay {
     update(this.titleEl, 'textContent', snips.length ? count : 'pinpoint');
     // Until the first state arrives, assume connected rather than flash the offline note.
     const offline = s ? !s.daemon : false;
-    update(this.subEl, 'textContent', this.paused ? 'Paused. The page works normally.' : 'Picking');
+    const frozen = this.freeze.active;
+    update(this.subEl, 'textContent', frozen ? `${this.paused ? 'Paused' : 'Picking'} · page frozen` : this.paused ? 'Paused. The page works normally.' : 'Picking');
+    for (const b of [this.freezeBtn, this.pillFreeze]) {
+      update(b, 'ariaPressed', String(frozen));
+      update(b, 'ariaLabel', frozen ? 'Unfreeze the page' : 'Freeze the page');
+      update(b, 'title', frozen ? 'Unfreeze the page (F)' : 'Freeze the page: hold hover states and pause animations (F)');
+    }
     this.liveDot.classList.toggle('off', this.paused);
     const watching = Boolean(s?.watching);
     this.renderDaemon(offline, watching);
@@ -853,7 +907,7 @@ export class Overlay {
     this.pill.classList.toggle('empty', !snips.length);
     update(this.pillN, 'textContent', String(snips.length));
     update(this.pillN, 'title', count);
-    update(this.expandBtn, 'ariaLabel', `Expand pinpoint, ${count}${this.paused ? ', paused' : ''}${offline ? ', daemon not running' : ''}`);
+    update(this.expandBtn, 'ariaLabel', `Expand pinpoint, ${count}${this.paused ? ', paused' : ''}${frozen ? ', page frozen' : ''}${offline ? ', daemon not running' : ''}`);
     update(this.expandBtn, 'title', offline ? 'Expand. The pinpoint daemon is not running; the tray says how to start it.' : 'Expand');
     this.expandBtn.classList.toggle('offline', offline);
     const verb = watching ? 'Send' : 'Copy';

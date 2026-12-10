@@ -10,6 +10,7 @@ const SHAPES = {
     ['fill', 'rect', { x: 9, y: 3, width: 3, height: 10, rx: 0.8 }],
   ],
   play: [['fill', 'path', { d: 'M5 3.2v9.6L12.6 8z' }]],
+  freeze: [['stroke', 'path', { d: 'M8 2.25v11.5M3.02 5.13l9.96 5.74M3.02 10.87l9.96-5.74M6.5 2.9 8 4.4l1.5-1.5M6.5 13.1 8 11.6l1.5 1.5' }, 1.4]],
   collapse: [['stroke', 'path', { d: 'M3.5 8h9' }]],
   expand: [['stroke', 'path', { d: 'M9.75 4.5 6.25 8l3.5 3.5' }]],
   copy: [
