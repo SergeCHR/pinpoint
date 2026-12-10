@@ -5,3 +5,4 @@ dist
 *.log
 .output-e2e
 .scratch
+.dev-data

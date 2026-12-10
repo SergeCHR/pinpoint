@@ -1,7 +1,9 @@
 import * as v from 'valibot';
 import { DaemonEvent, DaemonRequest, DEFAULT_PORT, type ExtRequestBody, Reply } from '@pinpoint/shared';
 
-const URL_WS = `ws://127.0.0.1:${DEFAULT_PORT}/ws`;
+// `bun run dev` builds against a dev daemon on another port, so it can run beside an installed one.
+const DAEMON_PORT = Number(import.meta.env.WXT_PINPOINT_PORT) || DEFAULT_PORT;
+const URL_WS = `ws://127.0.0.1:${DAEMON_PORT}/ws`;
 const REQUEST_TIMEOUT_MS = 10_000;
 // Chrome keeps a service worker alive while its WebSocket has traffic at least every 30s.
 const KEEPALIVE_MS = 20_000;

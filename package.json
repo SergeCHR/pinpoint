@@ -7,6 +7,7 @@
     "playground"
   ],
   "scripts": {
+    "dev": "bun scripts/dev.ts",
     "daemon": "bun packages/daemon/src/cli.ts daemon",
     "dev:ext": "bun run --cwd packages/extension dev",
     "build:ext": "bun run --cwd packages/extension build",
